@@ -366,6 +366,8 @@ export class Night {
     // 이동
     for (const c of this.customers) if (!c.frozen) moveEnt(c, sdt);
     if (this.mode === 'floor') moveEnt(this.manager, sdt, 4.2);
+    // 작업 진행률 (머리 위 막대)
+    if (this.manager.busy > 0) this.manager.busy = Math.max(0.001, this.manager.busy - sdt);
 
     for (const c of this.customers) {
       if (c.bubbleT > 0) { c.bubbleT -= sdt; if (c.bubbleT <= 0) c.bubble = null; }

@@ -38,19 +38,18 @@ export function render(g, night, t, hover) {
   list.sort((a, b) => a.e.y - b.e.y);
   for (const { e, look, mgr } of list) {
     const moving = e.path && e.path.length > 0;
-    const frame = moving ? 1 + (Math.floor(e.walk * 3) % 2) : 0;
+    const frame = moving ? [1, 0, 2, 0][Math.floor(e.walk * 4) % 4] : 0; // 왼발-모음-오른발-모음
     const spr = spriteFrame(look, e.dir || 'down', frame);
     const px = Math.round(e.x * T + T / 2 - 7);
-    const py = Math.round(e.y * T + T - 19 - (moving && frame === 1 ? 1 : 0));
+    const py = Math.round(e.y * T + T - 19 - (frame !== 0 ? 1 : 0)); // 발을 디딜 때 몸이 살짝 들린다
     // 그림자
     g.fillStyle = 'rgba(18,12,28,0.28)';
     g.fillRect(px + 3, py + 18, 8, 2);
     g.drawImage(spr, px, py);
     if (mgr) {
       // 관리자 표시 화살표
-      g.fillStyle = '#fff29a';
-      g.fillRect(px + 6, py - 5, 2, 1); g.fillRect(px + 5, py - 6, 4, 1);
-      if (e.busy > 0) progress(g, px - 1, py - 4, 16, 1 - e.busy / (e.busyMax || 1));
+      if (!(e.busy > 0)) { g.fillStyle = '#fff29a'; g.fillRect(px + 6, py - 5, 2, 1); g.fillRect(px + 5, py - 6, 4, 1); }
+      if (e.busy > 0) progress(g, px - 1, py - 6, 16, 1 - e.busy / (e.busyMax || 1));
     }
   }
 
@@ -81,8 +80,12 @@ export function render(g, night, t, hover) {
 }
 
 function progress(g, x, y, w, f) {
-  g.fillStyle = '#120c1c'; g.fillRect(x, y, w, 3);
-  g.fillStyle = '#55bfae'; g.fillRect(x + 1, y + 1, Math.round((w - 2) * Math.max(0, Math.min(1, f))), 1);
+  f = Math.max(0, Math.min(1, f));
+  g.fillStyle = '#120c1c'; g.fillRect(x, y, w, 4);
+  g.fillStyle = '#3a4056'; g.fillRect(x + 1, y + 1, w - 2, 2);
+  const fw = Math.round((w - 2) * f);
+  g.fillStyle = '#55bfae'; g.fillRect(x + 1, y + 1, fw, 2);
+  g.fillStyle = '#9ae8d2'; g.fillRect(x + 1, y + 1, fw, 1);
 }
 
 function drawKioskScreen(g, night, t) {

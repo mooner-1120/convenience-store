@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><body style="background:#e2dccb;margin:0">
+<canvas id="c" width="200" height="130" style="width:1000px;height:650px;image-rendering:pixelated"></canvas>
+<script type="module">
+import { spriteFrame } from '../src/sprites.js';
+const g = document.getElementById('c').getContext('2d');
+const looks = [{ hair: 'hairBlack', cloth: 'vest', pants: 'navy', skin: 'skinLight' }, { hair: 'hairPink', cloth: 'purple', pants: 'plum', skin: 'skinLight', style: 'long' }, { hair: 'hairBlack', cloth: 'raincoat', pants: 'navy', skin: 'skinPale', hat: 'raincoat' }];
+looks.forEach((l, r) => ['down', 'up', 'left', 'right'].forEach((d, i) => [0, 1, 2].forEach(f => g.drawImage(spriteFrame(l, d, f), 4 + (i * 3 + f) * 16, 4 + r * 42))));
+</script>
