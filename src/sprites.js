@@ -66,18 +66,41 @@ const SIDE = [
   '...BB..BB...',
 ];
 
+// 다리: 0 서기, 1 왼발 앞, 2 오른발 앞
 const LEGS = {
   down: [
     ['..PPP..PPP..', '..PPp..PPp..', '..BB....BB..'],
-    ['..PPP..PPP..', '..PPp...BB..', '..BB........'],
-    ['..PPP..PPP..', '..BB...PPp..', '........BB..'],
+    ['..PPP..PPP..', '..BBp..PPp..', '........BB..'],
+    ['..PPP..PPP..', '..PPp..BBp..', '..BB........'],
   ],
   side: [
     ['...PPPPPP...', '...PPppPP...', '...BB..BB...'],
-    ['...PPPPPP...', '..PPp..PPP..', '..BB....BB..'],
-    ['...PPPPPP...', '....PPPP....', '....BBBB....'],
+    ['...PPPPPP...', '..pp....PP..', '.BB......BB.'],
+    ['...PPPPPP...', '..PP....pp..', '.BB......BB.'],
   ],
 };
+
+function setCh(rows, y, x, ch) {
+  if (!rows[y]) return;
+  rows[y] = rows[y].slice(0, x) + ch + rows[y].slice(x + 1);
+}
+
+// 걸을 때 팔을 앞뒤로 흔든다
+function swingArms(rows, dir, frame) {
+  if (!frame) return;
+  if (dir === 'side') {
+    // 손 위치(가운데 S)를 앞(오른쪽)·뒤로 옮긴다
+    setCh(rows, 12, 5, 'C'); setCh(rows, 13, 5, 'C');
+    const hx = frame === 1 ? 7 : 3;
+    setCh(rows, 12, hx, 'S'); setCh(rows, 13, hx, 's');
+    return;
+  }
+  const down = frame === 1 ? 1 : 10, up = frame === 1 ? 10 : 1;
+  // 내려가는 팔: 손이 한 칸 아래로
+  setCh(rows, 12, down, 'c'); setCh(rows, 13, down, 'S'); setCh(rows, 14, down, 's');
+  // 올라가는 팔: 손이 한 칸 위로
+  setCh(rows, 11, up, 'S'); setCh(rows, 12, up, 's'); setCh(rows, 13, up, 'c');
+}
 
 function applyHat(rows, dir, hat) {
   if (!hat) return rows;
@@ -125,6 +148,7 @@ export function spriteFrame(look, dir, frame) {
   let rows = base.slice();
   const legs = (dir === 'down' || dir === 'up') ? LEGS.down : LEGS.side;
   rows.splice(15, 3, ...legs[frame % 3]);
+  swingArms(rows, dir === 'left' || dir === 'right' ? 'side' : dir, frame % 3);
   if (look.style === 'long') rows = applyLong(rows, dir === 'left' || dir === 'right' ? 'side' : dir);
   const hatKind = look.hat === 'raincoat' ? 'hood' : look.hat === 'pajama' ? 'nightcap' : look.hat ? 'beanie' : null;
   rows = applyHat(rows, dir === 'left' || dir === 'right' ? 'side' : dir, hatKind);
@@ -142,7 +166,7 @@ export function spriteFrame(look, dir, frame) {
   c.width = W; c.height = H;
   const g = c.getContext('2d');
   const grid = Array.from({ length: H }, () => Array(W).fill(null));
-  const mirror = dir === 'right';
+  const mirror = dir === 'left'; // 옆모습 원본은 오른쪽을 본다
   rows.forEach((row, y) => {
     for (let x = 0; x < 12; x++) {
       const ch = mirror ? row[11 - x] : row[x];
