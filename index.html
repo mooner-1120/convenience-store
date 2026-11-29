@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>심야 무인 편의점</title>
+<meta name="description" content="이상한 손님과 돌발 상황을 처리하며 아침까지 가게를 지키는 도트 경영 시뮬레이션">
+<link rel="preload" href="assets/fonts/Galmuri11.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="wrap">
+  <div id="game">
+    <header id="hud">
+      <div class="hud-block day"><span id="hudDay">1일차</span></div>
+      <div class="hud-block clock"><span class="moon"></span><b id="hudClock">00:00</b></div>
+      <div class="hud-block"><label>자금</label><b id="hudMoney">100,000원</b></div>
+      <div class="hud-block"><label>평판</label><div class="bar rep"><i id="hudRepBar"></i></div><b id="hudRep">50</b></div>
+      <div class="hud-block"><label>청결</label><div class="bar clean"><i id="hudCleanBar"></i></div><b id="hudClean">100</b></div>
+      <div class="hud-block where"><b id="hudWhere">뒷방 · CCTV</b></div>
+      <div class="hud-block speed">
+        <button id="btnPause" title="일시정지 (Space)">❚❚</button>
+        <button id="btnSpeed1" class="on" title="보통 속도">▶</button>
+        <button id="btnSpeed2" title="2배속">▶▶</button>
+        <button id="btnSound" title="소리 켜기/끄기">♪</button>
+      </div>
+    </header>
+
+    <main id="main">
+      <div id="viewport">
+        <canvas id="view" width="320" height="192"></canvas>
+        <div id="hoverLabel"></div>
+        <div id="toasts"></div>
+        <div id="drawer" class="hidden"></div>
+        <div id="pauseVeil" class="hidden"><span>일시정지</span></div>
+      </div>
+      <aside id="side">
+        <h3>알림</h3>
+        <ul id="alerts"></ul>
+        <h3>진열 / 창고</h3>
+        <div id="stock"></div>
+      </aside>
+    </main>
+
+    <section id="dialog">
+      <div class="portrait-frame"><canvas id="face" width="64" height="64"></canvas></div>
+      <div class="dialog-body">
+        <div class="dialog-name"><span id="dlgName"></span><em id="dlgTag"></em></div>
+        <div id="dlgText" class="dialog-text"></div>
+        <div class="dialog-timer"><i id="dlgTimer"></i></div>
+      </div>
+      <div id="dlgChoices" class="dialog-choices"></div>
+    </section>
+
+    <nav id="actions">
+      <button data-act="cctv"><span class="ico ico-cctv"></span>CCTV</button>
+      <button data-act="storage"><span class="ico ico-box"></span>창고</button>
+      <button data-act="floor"><span class="ico ico-walk"></span>매장 나가기</button>
+      <button data-act="speaker"><span class="ico ico-spk"></span>스피커</button>
+      <button data-act="report"><span class="ico ico-siren"></span>신고</button>
+    </nav>
+
+    <div id="screen" class="hidden"></div>
+  </div>
+</div>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
