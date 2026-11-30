@@ -39,18 +39,18 @@ export const EVENTS = {
   },
 };
 
-// 2일차부터: 단골 이야기 + 보안 수준에 따라 늘어나는 돌발 상황
+// 2일차부터: 14일 캠페인 단계(기획서 5.2) + 날씨·요일 + 보안에 따라 일정을 짠다
 function buildLater(night) {
   const s = night.s, day = s.day, sec = s.security;
   const list = [];
-  if (day === 2) list.push({ at: 0, type: 'tutorial2' });
-  // 단골: 이야기가 남은 사람 중 최대 4명
+  if (day === 4) list.push({ at: 0, type: 'tutorial2' });
+  if (day === 12) list.push({ at: 0, type: 'tutorial3' });
+  // 단골: 이야기가 남은 사람 중 최대 4명 (8~11일엔 5명)
   const regulars = shuffle(['raincoat', 'student', 'pajama', 'suit', 'doll', 'grandpa'])
     .map(k => ({ k, scene: storyScene(s, k) })).filter(r => r.scene);
-  // 할아버지는 2일차부터 꼭 등장
   regulars.sort((a, b) => (b.k === 'grandpa') - (a.k === 'grandpa'));
-  const pick = regulars.slice(0, 4);
-  const slots = shuffle([40, 95, 150, 205, 255, 300]);
+  const pick = regulars.slice(0, day >= 8 && day <= 11 ? 5 : 4);
+  const slots = shuffle([40, 90, 140, 190, 240, 290]);
   pick.forEach((r, i) => {
     const at = jitter(slots[i], 10);
     if (r.scene === 'raincoatVisit') {
@@ -58,18 +58,34 @@ function buildLater(night) {
       list.push({ at: Math.min(at, 120) + 110, type: 'raincoatReturn' });
     } else list.push({ at, type: r.scene });
   });
-  // 돌발 상황: 날이 갈수록, 보안이 낮을수록 많아진다 (기획서 4.4: 후반엔 최대 3개 겹침)
-  const pool = ['spill', 'kiosk', 'drunk', 'fridge', 'fakehq'];
-  if (night.rain || Math.random() < 0.4) pool.push('outage');
-  if ((s.story.cat || 0) < 3) pool.push('cat');
-  if (sec < 65 || day >= 4) pool.push('rowdy');
-  const count = Math.min(pool.length, day <= 3 ? 3 : day <= 6 ? 4 : 5);
-  const chosen = shuffle(pool).slice(0, count);
+  // 돌발 상황
+  let pool, count;
+  if (day <= 3) { pool = ['spill', 'kiosk', 'fridge']; count = 2; }           // 1~3일: 기본
+  else {
+    pool = ['spill', 'kiosk', 'drunk', 'fridge', 'fakehq'];                    // 4일~: 보안·돌발 추가
+    if ((s.story.cat || 0) < 3) pool.push('cat');
+    if (sec < 65 || day >= 6) pool.push('rowdy');
+    if (Math.random() < night.weather.outage && !night.storm) pool.push('outage');
+    count = day <= 7 ? 3 : day <= 11 ? 4 : 4;
+    if (day > 14) count = 5;
+  }
+  const chosen = shuffle(pool).slice(0, Math.min(pool.length, count));
   chosen.push('unpaid');
   if (sec < 50) chosen.push('unpaid');
   if (sec < 35) chosen.push(Math.random() < 0.5 ? 'rowdy' : 'unpaid');
+  // 요일: 금·토는 취객, 토요일은 소란
+  if (day >= 4 && night.dayMod.drunk && !chosen.includes('drunk')) chosen.push('drunk');
+  if (day >= 4 && night.dayMod.rowdy && !chosen.includes('rowdy')) chosen.push('rowdy');
   const span = 300 / chosen.length;
   shuffle(chosen).forEach((type, i) => list.push({ at: jitter(25 + span * i + span / 2, span * 0.3), type }));
+  // 폭우: 정전은 확실하고, 출입문으로 빗물이 샌다
+  if (night.storm) {
+    list.push({ at: jitter(day >= 12 ? 150 : 120, 30), type: 'outage' });
+    list.push({ at: jitter(70, 15), type: 'leak' });
+    list.push({ at: jitter(230, 15), type: 'leak' });
+  }
+  // 마지막 밤의 피날레
+  if (day === 14) list.push({ at: 268, type: 'finale' });
   return list.sort((a, b) => a.at - b.at);
 }
 
@@ -548,7 +564,7 @@ const SCRIPTS = {
     night.holdTime = true;
     const hq = SP('hq');
     const lines = [
-      ['happy', '둘째 날이네요! 오늘부터는 위쪽 [보안] 막대도 챙겨 주세요.'],
+      ['happy', '벌써 4일차네요! 오늘부터 본사가 보안 장비 구매를 허가했어요. 위쪽 [보안] 막대도 챙겨 주세요.'],
       ['normal', '보안이 낮으면 도난과 소란이 늘어요. 매장 아래쪽 출입문을 직접 점검하거나, 영업 준비 화면의 [장비] 탭에서 장비를 사면 올라가요.'],
       ['sad', '정전, 취객, 본사 사칭… 별일이 다 생길 거예요. 직접 맞서지 말고 스피커·출입문 잠금·신고를 쓰세요.'],
       ['smug', '그리고 단골손님들 이야기가 이어질 거예요. 지난밤 일을 기억해 두면 좋은 일이 있을지도? 진행은 아침마다 자동 저장돼요.'],
@@ -558,6 +574,68 @@ const SCRIPTS = {
       if (r === 'skip' || r === 'timeout') break;
     }
     night.holdTime = false;
+  },
+
+  // ───────── 3차: 폭우 경보 (12일차)
+  async tutorial3(night) {
+    const hq = SP('hq');
+    await night.say(hq, 'sad', '관리자님, 오늘부터 사흘간 폭우 경보예요. 정전은 거의 확실하고, 출입문 틈으로 빗물도 샐 거예요.', 9);
+    await night.say(hq, 'normal', `보조 전원이 ${night.has('ups') ? '있으니 CCTV는 버틸 거예요.' : '없으니 정전 땐 뒷방 차단기를 바로 올려야 해요.'} 이 고비만 넘기면 2주 근무 끝이에요. 힘내요!`, 9);
+  },
+
+  // ───────── 3차: 폭우로 출입문에 빗물이 샌다
+  async leak(night) {
+    const tiles = [[9, 10], [10, 10], [8, 10], [11, 10], [10, 9]];
+    night.toast('출입문 틈으로 빗물이 새어 들어와요!', 'bad');
+    for (let i = 0; i < 3 && !night.ended; i++) {
+      const [x, y] = tiles[Math.floor(Math.random() * tiles.length)];
+      if (!night.spills.some(sp => sp.x === x && sp.y === y)) {
+        const sp = { id: Math.random().toString(36).slice(2), x, y, water: true };
+        night.spills.push(sp);
+        night.addClean(-3);
+        night.alert('spill-' + sp.id, '출입문 앞이 빗물로 젖었어요', '!', { tile: [x, y] });
+      }
+      await night.wait(12 + Math.random() * 8);
+    }
+  },
+
+  // ───────── 3차: 14일차 마지막 밤 — 이야기를 끝낸 단골들이 폭우를 피해 모인다
+  async finale(night) {
+    const st = night.s.story;
+    const lines = {
+      pajama: ['happy', '퇴근길에 비가 너무 와서요. 오늘은 37도 말고… 여기 잠깐 있다 가도 되죠?'],
+      suit: ['smug', '팀 회식 끝나고 왔어요. 이 동네에서 제일 밝은 곳이 여기라서요.'],
+      student: ['happy', '사장님! 우산 없어서 뛰어왔어요. 친구들한테도 여기서 비 피하라고 했어요!'],
+      raincoat: ['happy', '…동생이 여기 그림 보러 가자고 해서요. 오늘은 우비 두 벌이에요.'],
+      doll: ['happy', '할머니가 이거 갖다주래요. 밤마다 불 켜 줘서 고맙다고요. (따뜻한 보리차 보온병)'],
+      grandpa: ['happy', '허허, 비가 이렇게 오는데 젊은이 혼자 있을까 봐 와 봤네.'],
+    };
+    const done = Object.keys(lines).filter(k => (st[k] || 0) >= (k === 'grandpa' ? 4 : 3));
+    const hq = SP('hq');
+    if (!done.length) {
+      await night.say(hq, 'normal', '마지막 밤까지 수고 많았어요. 날이 밝으면 2주 정산이에요. 조금만 더 버텨요!', 8);
+      return;
+    }
+    night.toast('폭우를 피해 단골손님들이 하나둘 가게로 들어와요…', 'good');
+    const spots = [[6, 10], [7, 10], [12, 10], [13, 10], [5, 9], [14, 9]];
+    const people = [];
+    for (let i = 0; i < done.length; i++) {
+      const k = done[i];
+      const c = specialCustomer(night, k, { desc: CHARACTERS[k].name });
+      people.push(c);
+      await night.walk(c, SPOTS.door);
+      night.walk(c, spots[i % spots.length]);
+      await night.say(c.speaker, lines[k][0], lines[k][1], 7);
+      night.addRep(2);
+      night.bubble(c, '♥', 4);
+    }
+    if (night.mascot) { sfx.meow(); night.toast('가게 고양이가 단골들 발치에서 몸을 말았어요.'); }
+    await night.say(hq, 'happy', done.length >= 4
+      ? '관리자님, CCTV 보고 있어요. …이 가게, 이제 진짜 동네의 등대네요.'
+      : '단골손님들이 와 줬네요. 2주 동안 잘 지켜 줬어요.', 8);
+    night.stats.notes.push(`마지막 밤, 폭우 속에서 단골 ${done.length}명이 가게에 모였다.`);
+    await night.wait(30);
+    for (const c of people) night.leave(c);
   },
 
   // ───────── 2차 돌발: 취객이 잠듦
@@ -677,6 +755,7 @@ const SCRIPTS = {
     if (night.mascot) return;
     const cat = { x: 9, y: 12, path: [], speed: 2.4, dir: 'up', walk: 0, sleeping: false };
     night.cat = cat;
+    sfx.meow();
     const walkCat = t => night.walk(cat, t);
     sfx.chime();
     await walkCat([9, 10]);

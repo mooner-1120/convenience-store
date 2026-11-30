@@ -11,6 +11,7 @@ export function initAudio() {
   rainGain = ctx.createGain(); rainGain.gain.value = 0; rainGain.connect(master);
   startRain();
   startMusic();
+  setRain(rainLevel);
 }
 
 function tone(freq, t0, dur, type = 'square', vol = 0.2, dest = sfxGain, slide = 0) {
@@ -51,30 +52,55 @@ export const sfx = {
   hum() { if (!ctx) return; tone(110, ctx.currentTime, 0.2, 'sawtooth', 0.04); },
   ding() { if (!ctx) return; tone(2093, ctx.currentTime, 0.8, 'sine', 0.2); },
   slip() { if (!ctx) return; const t = ctx.currentTime; tone(600, t, 0.3, 'square', 0.1, sfxGain, -450); noise(t + 0.3, 0.2, 0.3, 300); },
+  thunder() {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    // 낮게 우르르 울리는 잡음 두 겹
+    const len = Math.floor(ctx.sampleRate * 2.4);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    let v = 0;
+    for (let i = 0; i < len; i++) { v = v * 0.985 + (Math.random() * 2 - 1) * 0.15; d[i] = v * (1 - i / len) * (i < 800 ? i / 800 : 1); }
+    const src = ctx.createBufferSource(); src.buffer = buf;
+    const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 260;
+    const g = ctx.createGain(); g.gain.value = 2.2;
+    src.connect(f); f.connect(g); g.connect(sfxGain); src.start(t);
+    noise(t, 0.25, 0.4, 2400);
+  },
+  meow() { if (!ctx) return; const t = ctx.currentTime; tone(700, t, 0.12, 'triangle', 0.12, sfxGain, 300); tone(1000, t + 0.12, 0.35, 'triangle', 0.12, sfxGain, -450); },
+  door() { if (!ctx) return; noise(ctx.currentTime, 0.35, 0.08, 500); },
+  ending() { if (!ctx) return; const t = ctx.currentTime; [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => tone(f, t + i * 0.16, 0.5, 'triangle', 0.14)); [262, 330, 392].forEach(f => tone(f, t + 1.1, 1.6, 'sine', 0.08)); },
   siren() { if (!ctx) return; const t = ctx.currentTime; for (let i = 0; i < 3; i++) { tone(700, t + i * 0.5, 0.25, 'square', 0.06, sfxGain, 250); tone(950, t + i * 0.5 + 0.25, 0.25, 'square', 0.06, sfxGain, -250); } },
 };
 
-// 잔잔한 새벽 음악: Am7 - Fmaj7 - Cmaj7 - G6, 삼각파 아르페지오 + 부드러운 패드
-const CHORDS = [
-  [57, 60, 64, 67], [53, 57, 60, 64], [48, 52, 55, 59], [55, 59, 62, 64],
-];
+// 시간대별 음악 (모두 직접 합성)
+//  busy  00~02시: Am7 - Fmaj7 - Cmaj7 - G6 (잔잔하지만 경쾌)
+//  eerie 02~04시: Am - Dm - E7 - Am (느리고 기묘하게)
+//  dawn  04~06시: Cmaj7 - Fmaj7 - Am7 - G (밝아지는 새벽)
+const MOODS = {
+  busy:  { beat: 0.42, arpVol: 0.06, chords: [[57, 60, 64, 67], [53, 57, 60, 64], [48, 52, 55, 59], [55, 59, 62, 64]], arp: [0, 2, 1, 3, 2, 1, 3, 2] },
+  eerie: { beat: 0.56, arpVol: 0.05, chords: [[57, 60, 64, 69], [50, 53, 57, 62], [52, 56, 59, 62], [57, 60, 64, 68]], arp: [0, 3, -1, 2, -1, 1, 3, -1] },
+  dawn:  { beat: 0.46, arpVol: 0.065, chords: [[48, 52, 55, 59], [53, 57, 60, 64], [57, 60, 64, 67], [55, 59, 62, 67]], arp: [0, 1, 2, 3, 2, 3, 1, 2] },
+};
+let mood = MOODS.busy;
+export function setMood(name) { if (MOODS[name]) mood = MOODS[name]; }
 const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
 
 function startMusic() {
-  const beat = 0.42;
   let next = ctx.currentTime + 0.1;
   musicTimer = setInterval(() => {
     if (!ctx) return;
     while (next < ctx.currentTime + 0.5) {
+      const beat = mood.beat;
       const bar = Math.floor(step / 8) % 4, s = step % 8;
-      const ch = CHORDS[bar];
+      const ch = mood.chords[bar];
       if (s === 0) {
         for (const m of ch) tone(mtof(m), next, beat * 7.5, 'sine', 0.05, musicGain);
         tone(mtof(ch[0] - 12), next, beat * 4, 'triangle', 0.12, musicGain);
       }
       if (s === 4) tone(mtof(ch[0] - 12), next, beat * 3.5, 'triangle', 0.09, musicGain);
-      const arp = [0, 2, 1, 3, 2, 1, 3, 2][s];
-      if ((step * 7) % 11 !== 3) tone(mtof(ch[arp] + 12), next, beat * 1.2, 'triangle', 0.06, musicGain);
+      const arp = mood.arp[s];
+      if (arp >= 0 && (step * 7) % 11 !== 3) tone(mtof(ch[arp] + 12), next, beat * 1.2, 'triangle', mood.arpVol, musicGain);
       step++;
       next += beat;
     }
@@ -92,7 +118,12 @@ function startRain() {
   s.connect(f); f.connect(rainGain); s.start();
 }
 
-export function setRain(on) { if (rainGain) rainGain.gain.setTargetAtTime(on ? 0.35 : 0, ctx.currentTime, 1); }
+// 0: 없음, 1: 비, 2: 폭우
+let rainLevel = 0;
+export function setRain(level) {
+  rainLevel = +level || 0;
+  if (rainGain) rainGain.gain.setTargetAtTime([0, 0.35, 0.75][rainLevel] ?? 0, ctx.currentTime, 1);
+}
 
 export function setMusic(on) {
   musicOn = on;

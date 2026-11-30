@@ -338,6 +338,14 @@ function label(g, key, n, cx, y) {
 
 export function drawSpill(g, s, t) {
   const x = s.x * T, y = s.y * T;
+  if (s.water) {
+    // 빗물 웅덩이
+    px(g, x + 2, y + 6, 12, 6, '#2c3f80');
+    px(g, x + 3, y + 5, 9, 8, '#4762ad');
+    px(g, x + 5, y + 6, 6, 4, '#7392d6');
+    if ((t * 3 | 0) % 2) px(g, x + 7, y + 7, 2, 1, '#d8ecff');
+    return;
+  }
   const shades = ['#8a4a20', '#b8702c', '#d89a48'];
   const blob = [[3, 6, 10, 5], [5, 4, 6, 9], [2, 8, 12, 3], [9, 9, 4, 4]];
   px(g, x + 3, y + 6, 10, 6, shades[0]);
@@ -351,26 +359,34 @@ export function drawSpill(g, s, t) {
   px(g, x + 1, y + 9, 4, 4, C.out); px(g, x + 1, y + 10, 3, 2, RAMPS.tie[2]);
 }
 
-export function drawOutside(g, t, rain) {
-  // 앞쪽 유리창 너머 밤거리
+// 앞쪽 유리창 너머 밤거리. rain: 0/1/2, dawn: 0~1 (05시부터 밝아짐), cold: 성에
+export function drawOutside(g, t, rain, dawn = 0, cold = false, doorOpen = 0) {
   const y = (MH - 1) * T + 2;
+  const lerp = (a, b, k) => '#' + [0, 2, 4].map(i => Math.round(parseInt(a.slice(1 + i, 3 + i), 16) * (1 - k) + parseInt(b.slice(1 + i, 3 + i), 16) * k).toString(16).padStart(2, '0')).join('');
+  const sky = lerp('#101840', '#e8a070', dawn * 0.85);
+  const skyHi = lerp('#1d2a62', '#ffd0a0', dawn * 0.9);
   for (let tx = 0; tx < MW; tx++) {
     if (tx === 9 || tx === 10) continue;
     const x = tx * T + 1;
-    // 거리 불빛
     const glow = tx === 4 || tx === 15;
-    px(g, x, y, T - 1, T - 5, glow ? '#1d2a62' : '#101840');
-    if (glow) { px(g, x + 6, y + 1, 3, 2, '#fff29a'); px(g, x + 5, y + 3, 5, 1, '#e8c05044'); }
+    px(g, x, y, T - 1, T - 5, glow && dawn < 0.6 ? skyHi : sky);
+    if (glow && dawn < 0.7) { px(g, x + 6, y + 1, 3, 2, '#fff29a'); px(g, x + 5, y + 3, 5, 1, '#e8c05044'); }
     px(g, x + 2, y + 1, 1, T - 7, '#2c3f8044');
+    if (cold) { px(g, x, y + T - 7, T - 1, 2, '#d8ecffaa'); px(g, x + 3, y + T - 8, 4, 1, '#d8ecff77'); }
   }
-  // 자동문 유리
-  px(g, 9 * T, y, 2 * T, T - 2, '#0e1438');
-  px(g, 10 * T, y, 1, T - 2, RAMPS.metal[2]);
+  // 자동문: 사람이 다가오면 양쪽으로 열린다
+  const open = Math.round(doorOpen * 12);
+  px(g, 9 * T, y, 2 * T, T - 2, lerp('#0e1438', '#c08060', dawn * 0.8));
+  px(g, 9 * T - open, y, T, T - 2, '#2c3f80aa');
+  px(g, 10 * T + open, y, T, T - 2, '#2c3f80aa');
+  px(g, 10 * T - 1 - open, y, 1, T - 2, RAMPS.metal[2]);
+  px(g, 10 * T + open, y, 1, T - 2, RAMPS.metal[2]);
   if (rain) {
-    for (let i = 0; i < 26; i++) {
-      const rx = (i * 53 + Math.floor(t * 90) * (i % 3 + 1)) % VIEW_W;
+    const n = rain >= 2 ? 70 : 26, sp = rain >= 2 ? 150 : 90;
+    for (let i = 0; i < n; i++) {
+      const rx = (i * 53 + Math.floor(t * sp) * (i % 3 + 1)) % VIEW_W;
       const ry = y + ((i * 7 + Math.floor(t * 40)) % (T - 6));
-      px(g, rx, ry, 1, 2, '#7392d6');
+      px(g, rx, ry, 1, rain >= 2 ? 3 : 2, '#7392d6');
     }
   }
 }

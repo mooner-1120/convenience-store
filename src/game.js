@@ -4,7 +4,8 @@ import {
 } from './store.js';
 import { EQUIP } from './equipment.js';
 import { CHARACTERS, randomCustomer } from './portraits.js';
-import { sfx, setMusic, isMusicOn, setRain } from './audio.js';
+import { sfx, setMusic, isMusicOn, setRain, setMood } from './audio.js';
+import { WEATHER, DAY_MOD, weekday, weatherKey, makeForecast } from './campaign.js';
 import { EVENTS } from './events.js';
 
 export const NIGHT_MIN = 360;           // 00:00 ~ 06:00
@@ -27,6 +28,8 @@ export function newGame() {
     warehouse: { onigiri: 0, dosirak: 0, ramen: 6, water: 6, coffee: 6, cable: 2, umbrella: 0 },
     shelves: { onigiri: 0, dosirak: 0, ramen: 0, water: 0, coffee: 0, cable: 0, umbrella: 0 },
     flags: {},
+    forecast: makeForecast(),   // 14일 일기예보
+    endless: false,             // 캠페인 후 무한 모드
     history: [],
     phase: 'title',
   };
@@ -67,13 +70,23 @@ export class Night {
     this.lastHour = -1;
     this.musicOffUntil = 0;
     this.announceUntil = 0;
-    this.rain = save.day % 2 === 0;
+    this.weatherKey = weatherKey(save, save.day);
+    this.weather = WEATHER[this.weatherKey];
+    this.dayName = weekday(save.day);
+    this.dayMod = DAY_MOD[this.dayName];
+    this.rain = this.weather.rain > 0;
+    this.storm = this.weatherKey === 'storm';
+    this.floaters = [];     // 떠오르는 글자 (+1,300원 등)
+    this.decals = [];       // 젖은 발자국
+    this.flash = 0;         // 번개 섬광
+    this.thunderAt = 30 + Math.random() * 40;
+    this.mood = null;
     this.schedule = EVENTS.buildSchedule(this);
     this.ended = false;
     this.t = 0;
     this.friendsBonus = save.flags.friends ? 1.15 : 1;
     save.flags.friends = false;
-    setRain(this.rain);
+    setRain(this.weather.rain);
     setMusic(true);
   }
 
@@ -181,7 +194,10 @@ export class Night {
     this.log.unshift({ time: this.clock(), item: key, n, who: c ? c.desc : '손님', free });
     if (this.log.length > 60) this.log.pop();
     if (key === 'ramen') { this.trash += n; }
-    if (amount) sfx.coin();
+    if (amount) {
+      sfx.coin();
+      this.floaters.push({ x: 16.5 + (Math.random() - 0.5) * 0.6, y: 3.6, text: '+' + amount.toLocaleString('ko-KR'), color: '#fff29a', t: 0 });
+    }
   }
 
   take(key, n = 1) {
@@ -200,6 +216,7 @@ export class Night {
       name: opts.name || '손님', key: opts.key || ('c' + uid), desc: opts.desc || describe(look),
       carry: [], bubble: null, bubbleT: 0, speed: opts.speed || 3.0, patience: 0, inQueue: false,
       special: opts.special || null, gone: false, hidden: false, frozen: false,
+      wet: this.rain ? 6 : 0, lastTile: '',
     };
     c.speaker = { key: c.key, name: c.name, spec: c.spec, ent: c };
     this.customers.push(c);
@@ -304,7 +321,7 @@ export class Night {
         this.spills = this.spills.filter(s => s !== spill);
         this.addClean(8);
         this.clearAlert('spill-' + spill.id);
-        this.toast('국물을 깨끗이 닦았습니다. 청결 +8', 'good');
+        this.toast(spill.water ? '빗물을 닦았습니다. 청결 +8' : '국물을 깨끗이 닦았습니다. 청결 +8', 'good');
       });
       return 'ok';
     }
@@ -423,6 +440,23 @@ export class Night {
     // 작업 진행률 (머리 위 막대)
     if (this.manager.busy > 0) this.manager.busy = Math.max(0.001, this.manager.busy - sdt);
 
+    // 비 오는 밤: 들어오는 손님이 젖은 발자국을 남긴다
+    for (const c of this.customers) {
+      if (c.wet > 0 && c.y < MH - 0.5) {
+        const key = Math.round(c.x) + ',' + Math.round(c.y);
+        if (key !== c.lastTile) { c.lastTile = key; c.wet--; this.decals.push({ x: c.x, y: c.y, t: 0, life: 30 }); }
+      }
+    }
+    for (const d of this.decals) d.t += sdt;
+    this.decals = this.decals.filter(d => d.t < d.life);
+    for (const f of this.floaters) f.t += dt;
+    this.floaters = this.floaters.filter(f => f.t < 1.4);
+    // 폭우: 번개
+    if (this.flash > 0) this.flash = Math.max(0, this.flash - dt * 2.5);
+    if (this.storm) {
+      this.thunderAt -= sdt;
+      if (this.thunderAt <= 0) { this.thunderAt = 18 + Math.random() * 30; this.flash = 1; setTimeout(() => sfx.thunder(), 250 + Math.random() * 600); }
+    }
     for (const c of this.customers) {
       if (c.bubbleT > 0) { c.bubbleT -= sdt; if (c.bubbleT <= 0) c.bubble = null; }
       if (c.inQueue && (this.queue.indexOf(c) > 0 || this.kioskDown())) c.patience -= sdt;
@@ -511,6 +545,9 @@ export class Night {
     // 시간대 안내
     if (this.hour !== this.lastHour) {
       this.lastHour = this.hour;
+      // 시간대별 음악 분위기: 붐빔 → 기묘함 → 새벽
+      const mood = this.hour < 2 ? 'busy' : this.hour < 4 ? 'eerie' : 'dawn';
+      if (mood !== this.mood) { this.mood = mood; setMood(mood); }
       if (this.hour === 2) this.toast('02시 — 손님은 줄었지만 이상한 요구가 많아지는 시간이에요.');
       if (this.hour === 4) this.toast('04시 — 마무리 시간. 정리와 청소를 챙기세요.');
     }
@@ -562,7 +599,7 @@ export class Night {
     const h = this.time / 60;
     const base = h < 2 ? 1 / 5.4 : h < 4 ? 1 / 12 : 1 / 9.5; // 실제 초당 손님 수
     const repMul = 0.6 + this.s.rep / 100 * 0.8;
-    return base * repMul * this.friendsBonus * (this.rain && this.s.equip.shelf ? 1.05 : 1);
+    return base * repMul * this.friendsBonus * this.weather.spawn * this.dayMod.spawn;
   }
 
   endNight() {
@@ -631,7 +668,8 @@ const DEMAND = [
   { onigiri: 2.6, dosirak: 1.4, ramen: 1, water: 2, coffee: 3, cable: 0.3 },
 ];
 function pickWant(night, exclude = []) {
-  const d = { ...DEMAND[Math.min(2, Math.floor(night.time / 120))], umbrella: night.rain ? 1.6 : 0.12 };
+  const d = { ...DEMAND[Math.min(2, Math.floor(night.time / 120))], umbrella: 0.12 };
+  for (const [k, m] of Object.entries(night.weather.demand)) d[k] = k === 'umbrella' ? m : (d[k] || 0) * m;
   const ks = activeKeys(night.s).filter(k => !exclude.includes(k));
   let sum = ks.reduce((a, k) => a + d[k], 0);
   let r = Math.random() * sum;
