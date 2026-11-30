@@ -30,19 +30,24 @@ export const PRODUCTS = {
   water:   { name: '생수', cost: 400, price: 900, cap: 10, cat: '음료' },
   coffee:  { name: '캔커피', cost: 1100, price: 2000, cap: 10, cat: '음료' },
   cable:   { name: '충전 케이블', cost: 4000, price: 9000, cap: 5, cat: '생활용품' },
+  umbrella: { name: '비닐우산', cost: 3000, price: 7000, cap: 5, cat: '생활용품', needs: 'shelf' },
 };
 export const PRODUCT_KEYS = Object.keys(PRODUCTS);
+// 장비(진열대 확장)로 열리는 상품까지 고려한 취급 상품 목록
+export function activeKeys(save) {
+  return PRODUCT_KEYS.filter(k => !PRODUCTS[k].needs || (save && save.equip && save.equip[PRODUCTS[k].needs]));
+}
 
 // 진열대 4개 (기획서: 진열대 4개, 상품 6종)
 export const SHELVES = {
   fridge: { name: '음료 냉장고', products: ['water', 'coffee'], tiles: rectTiles(1, 1, 6, 1), access: [[2, 2], [5, 2]] },
   food:   { name: '식품 매대', products: ['onigiri', 'dosirak'], tiles: rectTiles(2, 4, 6, 2), access: [[4, 3], [4, 6]] },
   ramen:  { name: '라면 매대', products: ['ramen'], tiles: rectTiles(2, 7, 6, 2), access: [[5, 9], [5, 6]] },
-  goods:  { name: '생활용품 매대', products: ['cable'], tiles: rectTiles(11, 4, 4, 2), access: [[12, 6], [12, 3]] },
+  goods:  { name: '생활용품 매대', products: ['cable', 'umbrella'], tiles: rectTiles(11, 4, 4, 2), access: [[12, 6], [12, 3]] },
 };
 export const PRODUCT_SPOT = {
   onigiri: [[3, 3], [3, 6]], dosirak: [[6, 3], [6, 6]], ramen: [[4, 9], [6, 6], [3, 9]],
-  water: [[2, 2], [3, 2]], coffee: [[5, 2], [6, 2]], cable: [[12, 6], [13, 3]],
+  water: [[2, 2], [3, 2]], coffee: [[5, 2], [6, 2]], cable: [[12, 6], [13, 3]], umbrella: [[14, 6], [14, 3]],
 };
 export const SPOTS = {
   door: [9, 10], doorOut: [9, 12], staff: [16, 2], kiosk: [16, 6],
@@ -280,6 +285,7 @@ const ITEM_DRAW = {
   ramen:   (g, x, y) => { px(g, x, y, 4, 1, '#fffbea'); px(g, x, y + 1, 4, 3, RAMPS.tie[2]); px(g, x + 1, y + 2, 2, 1, RAMPS.raincoat[3]); },
   water:   (g, x, y) => { px(g, x + 1, y, 1, 1, '#4762ad'); px(g, x, y + 1, 3, 5, '#bfe4ff'); px(g, x, y + 3, 3, 1, '#4762ad'); },
   coffee:  (g, x, y) => { px(g, x, y, 3, 5, RAMPS.hairBrown[2]); px(g, x, y + 1, 3, 2, '#fffbea'); px(g, x, y, 3, 1, RAMPS.metal[3]); },
+  umbrella: (g, x, y) => { px(g, x + 1, y, 1, 6, '#3a4056'); px(g, x, y + 1, 3, 3, '#a3c4f0'); px(g, x, y + 5, 2, 1, '#3a4056'); px(g, x + 1, y + 1, 1, 3, '#d8ecff'); },
   cable:   (g, x, y) => { px(g, x, y, 5, 6, '#fffbea'); px(g, x + 1, y + 1, 3, 3, '#f0f0f8'); px(g, x + 2, y + 2, 1, 3, '#1a1a28'); px(g, x, y, 5, 1, RAMPS.teal[2]); },
 };
 
@@ -290,14 +296,19 @@ export function renderStock(g, shelves, showLabels, hiddenFn) {
   drawSlots(g, 'onigiri', shelves.onigiri, 2 * T + 3, 4 * T, 3 * T - 4, 2, 4, 5, 7);
   drawSlots(g, 'dosirak', shelves.dosirak, 5 * T + 3, 4 * T, 3 * T - 4, 2, 3, 7, 7);
   drawSlots(g, 'ramen', shelves.ramen, 2 * T + 3, 7 * T, 6 * T - 4, 2, 5, 5, 7);
-  drawSlots(g, 'cable', shelves.cable, 11 * T + 4, 4 * T - 1, 4 * T - 6, 1, 5, 7, 8);
+  if (shelves.umbrella === undefined || shelves.__noUmbrella) drawSlots(g, 'cable', shelves.cable, 11 * T + 4, 4 * T - 1, 4 * T - 6, 1, 5, 7, 8);
+  else {
+    drawSlots(g, 'cable', shelves.cable, 11 * T + 3, 4 * T - 1, 2 * T - 2, 1, 4, 6, 8);
+    drawSlots(g, 'umbrella', shelves.umbrella, 13 * T + 2, 4 * T - 1, 2 * T - 2, 1, 5, 4, 8);
+  }
   if (showLabels) {
     label(g, 'water', shelves.water, 2 * T, T + 13);
     label(g, 'coffee', shelves.coffee, 5 * T, T + 13);
     label(g, 'onigiri', shelves.onigiri, 3 * T + 8, 6 * T - 4);
     label(g, 'dosirak', shelves.dosirak, 6 * T + 8, 6 * T - 4);
     label(g, 'ramen', shelves.ramen, 5 * T, 9 * T - 4);
-    label(g, 'cable', shelves.cable, 13 * T, 6 * T - 4);
+    if (shelves.umbrella === undefined || shelves.__noUmbrella) label(g, 'cable', shelves.cable, 13 * T, 6 * T - 4);
+    else { label(g, 'cable', shelves.cable, 12 * T, 6 * T - 4); label(g, 'umbrella', shelves.umbrella, 14 * T, 6 * T - 4); }
   }
 }
 

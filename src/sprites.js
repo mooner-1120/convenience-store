@@ -235,3 +235,45 @@ export function textWidth(str) {
   for (const ch of String(str)) w += (DIG[ch] || DIG[' '])[0].length + 1;
   return w - 1;
 }
+
+// 고양이 스프라이트 (옆모습 12x9, 외곽선 포함 14x11)
+const CAT = [
+  ['............', '.O.O........', '.OOO........', 'OGOGO.......', 'OOOOOOOOOO.O', '.OOOOOOOOOOO', '..OOOOOOOO..', '..O.O..O.O..', '............'],
+  ['............', '.O.O........', '.OOO........', 'OGOGO.......', 'OOOOOOOOOO..', '.OOOOOOOOOOO', '..OOOOOOOO.O', '...O.O.O.O..', '............'],
+];
+export function catFrame(dir, frame, sleeping = false) {
+  const key = 'cat' + dir + frame + sleeping;
+  if (cache.has(key)) return cache.get(key);
+  const c = document.createElement('canvas'); c.width = 14; c.height = 11;
+  const g = c.getContext('2d');
+  const fur = RAMPS.hairBlond;
+  let rows = CAT[frame % 2];
+  if (sleeping) rows = ['............', '............', '............', '............', '..OOOOOO....', '.OOOOOOOOO..', 'OOOOOOOOOOO.', '.OOOOOOOOOO.', '............'];
+  const grid = Array.from({ length: 11 }, () => Array(14).fill(null));
+  const mirror = dir === 'right';
+  rows.forEach((row, y) => [...row].forEach((ch, i) => {
+    const x = mirror ? 11 - i : i;
+    if (ch === '.') return;
+    grid[y + 1][x + 1] = ch === 'G' ? '#3f8a59' : ((x + y) % 3 === 0 ? fur[1] : y < 5 ? fur[3] : fur[2]);
+  }));
+  for (let y = 0; y < 11; y++) for (let x = 0; x < 14; x++) {
+    if (grid[y][x]) { g.fillStyle = grid[y][x]; g.fillRect(x, y, 1, 1); continue; }
+    if ([[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => grid[y + dy] && grid[y + dy][x + dx])) { g.fillStyle = OUT; g.fillRect(x, y, 1, 1); }
+  }
+  cache.set(key, c);
+  return c;
+}
+
+// 로봇 청소기 (12x7 원반)
+export function robotFrame(t) {
+  const c = document.createElement('canvas'); c.width = 14; c.height = 9;
+  const g = c.getContext('2d');
+  const m = RAMPS.metal;
+  const rows = ['...OOOOOO...', '.OOaaaaaaOO.', 'OaAAAAAAAAaO', 'OaAAALLAAAaO', 'OaaaaaaaaaaO', '.OOddddddOO.', '...OOOOOO...'];
+  rows.forEach((row, y) => [...row].forEach((ch, x) => {
+    if (ch === '.') return;
+    g.fillStyle = ch === 'O' ? OUT : ch === 'A' ? m[3] : ch === 'a' ? m[2] : ch === 'd' ? m[1] : ((t * 4 | 0) % 2 ? '#55ff9a' : '#1b5552');
+    g.fillRect(x + 1, y + 1, 1, 1);
+  }));
+  return c;
+}

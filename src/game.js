@@ -1,7 +1,8 @@
 // 게임 상태와 시뮬레이션. 손님·사건은 async 흐름으로 작성하고, 업데이트 루프가 대기/이동을 풀어 준다.
 import {
-  PRODUCTS, PRODUCT_KEYS, SHELVES, PRODUCT_SPOT, SPOTS, findPath, walkable, BLIND, MW, MH,
+  PRODUCTS, PRODUCT_KEYS, SHELVES, PRODUCT_SPOT, SPOTS, findPath, walkable, BLIND, MW, MH, activeKeys,
 } from './store.js';
+import { EQUIP } from './equipment.js';
 import { CHARACTERS, randomCustomer } from './portraits.js';
 import { sfx, setMusic, isMusicOn, setRain } from './audio.js';
 import { EVENTS } from './events.js';
@@ -19,8 +20,12 @@ export function newGame() {
     money: 100000,
     rep: 50,
     clean: 100,
-    warehouse: { onigiri: 0, dosirak: 0, ramen: 6, water: 6, coffee: 6, cable: 2 },
-    shelves: { onigiri: 0, dosirak: 0, ramen: 0, water: 0, coffee: 0, cable: 0 },
+    security: 70,
+    equip: {},
+    // 단골 이야기 진행 단계
+    story: { pajama: 0, suit: 0, student: 0, raincoat: 0, doll: 0, grandpa: 0, cat: 0 },
+    warehouse: { onigiri: 0, dosirak: 0, ramen: 6, water: 6, coffee: 6, cable: 2, umbrella: 0 },
+    shelves: { onigiri: 0, dosirak: 0, ramen: 0, water: 0, coffee: 0, cable: 0, umbrella: 0 },
     flags: {},
     history: [],
     phase: 'title',
@@ -47,7 +52,16 @@ export class Night {
     this.alerts = [];
     this.log = [];
     this.waiters = [];
-    this.stats = { revenue: 0, sold: {}, served: 0, lostSales: 0, walkouts: 0, stolen: 0, missed: 0, slips: 0, notes: [], repStart: save.rep, cleanEvents: 0 };
+    this.stats = { revenue: 0, sold: {}, served: 0, lostSales: 0, walkouts: 0, stolen: 0, missed: 0, slips: 0, notes: [], repStart: save.rep, secStart: save.security, cleanEvents: 0, spoiled: 0 };
+    this.outage = false;        // 정전
+    this.fridgeOpen = false;    // 냉장고 문 열림
+    this.fridgeAcc = 0;
+    this.spoilAcc = 0;
+    this.doorLocked = false;    // 출입문 원격 잠금
+    this.secCheckCd = 0;        // 출입문 점검 쿨타임 (게임 분)
+    this.robot = save.equip.robot ? { x: 15, y: 9, path: [], speed: 1.3, dir: 'left', walk: 0, target: null, work: 0 } : null;
+    this.cat = null;            // 매장 안 고양이
+    this.mascot = (save.story.cat || 0) >= 3;
     this.manager = { x: SPOTS.staff[0], y: SPOTS.staff[1], tx: SPOTS.staff[0], ty: SPOTS.staff[1], path: [], dir: 'down', walk: 0, task: null, busy: 0, busyLabel: '', token: 0, visible: false };
     this.spawnAcc = 0;
     this.lastHour = -1;
@@ -140,6 +154,22 @@ export class Night {
   }
   addMoney(v) { this.s.money += v; }
   addClean(v) { this.s.clean = Math.max(0, Math.min(100, this.s.clean + v)); }
+  addSec(v, why) {
+    const before = this.s.security;
+    this.s.security = Math.max(0, Math.min(100, this.s.security + v));
+    if (why && Math.abs(v) >= 1.5) this.toast(`보안 ${v > 0 ? '+' : '−'}${Math.round(Math.abs(v))} · ${why}`, v > 0 ? 'good' : 'bad');
+    return this.s.security - before;
+  }
+  has(k) { return !!this.s.equip[k]; }
+  kioskDown() { return this.kiosk.broken || (this.outage && !this.has('ups')); }
+
+  // 신고 후 경찰·경비 도착. 비상벨이 있으면 빠르다. 성공 여부를 돌려준다
+  async police(chance = 0.6) {
+    const fast = this.has('alarm');
+    this.toast(fast ? '비상벨 신호 전송! 경비가 곧 도착해요.' : '112에 전화로 신고했어요… 도착까지 시간이 걸려요.');
+    await this.wait(fast ? 3 : 9);
+    return Math.random() < (fast ? 0.95 : chance);
+  }
 
   // ───────── 판매
   sell(c, key, n = 1, free = false) {
@@ -211,9 +241,9 @@ export class Night {
         await this.walk(c, spot);
         continue;
       }
-      if (i === 0 && !this.kiosk.broken) {
+      if (i === 0 && !this.kioskDown()) {
         await this.wait(1.3);
-        if (this.kiosk.broken) continue;
+        if (this.kioskDown()) continue;
         this.queue = this.queue.filter(q => q !== c);
         c.inQueue = false;
         for (const k of c.carry) this.sell(c, k);
@@ -278,12 +308,33 @@ export class Night {
       });
       return 'ok';
     }
+    if (this.fridgeOpen && ty === 1 && tx >= 1 && tx <= 6) {
+      this.managerTask('fridge', async guard => {
+        if (!await this.walk(this.manager, [3, 2]) || !guard()) return;
+        if (!await this.work('냉장고 문 닫는 중', 1.2, guard)) return;
+        this.fridgeOpen = false;
+        this.clearAlert('fridge');
+        sfx.good();
+        this.toast('냉장고 문을 꼭 닫았어요.', 'good');
+      });
+      return 'ok';
+    }
+    if (ty === MH - 1 && (tx === 9 || tx === 10)) {
+      this.managerTask('door', async guard => {
+        if (!await this.walk(this.manager, [9, 10]) || !guard()) return;
+        if (!await this.work('출입문 잠금장치 점검', 2.4, guard)) return;
+        if (this.time < this.secCheckCd) { this.toast('방금 점검했어요. 이상 없음.'); return; }
+        this.secCheckCd = this.time + 60;
+        this.addSec(4, '출입문 점검');
+      });
+      return 'ok';
+    }
     for (const [key, sh] of Object.entries(SHELVES)) {
       if (!sh.tiles.some(([x, y]) => x === tx && y === ty)) continue;
       this.managerTask('stock', async guard => {
         const spot = nearestAccess(sh.access, this.manager);
         if (!await this.walk(this.manager, spot) || !guard()) return;
-        for (const pk of sh.products) {
+        for (const pk of sh.products.filter(k => activeKeys(this.s).includes(k))) {
           const need = PRODUCTS[pk].cap - this.s.shelves[pk];
           const have = this.s.warehouse[pk];
           if (need <= 0) continue;
@@ -337,12 +388,13 @@ export class Night {
   }
 
   // ───────── 시야
+  cctvOn() { return !(this.outage && !this.has('ups')); }
   canSee(ent) {
-    if (this.mode === 'backroom') return !BLIND(Math.round(ent.x), Math.round(ent.y));
+    if (this.mode === 'backroom') return this.cctvOn() && (this.has('cam2') || !BLIND(Math.round(ent.x), Math.round(ent.y)));
     const m = this.manager;
-    return Math.hypot(ent.x - m.x, ent.y - m.y) <= VISION;
+    return Math.hypot(ent.x - m.x, ent.y - m.y) <= this.visionRadius();
   }
-  visionRadius() { return VISION; }
+  visionRadius() { return this.outage ? 3 : VISION; } // 정전엔 손전등 범위만
 
   // ───────── 업데이트
   update(dt) {
@@ -365,13 +417,15 @@ export class Night {
 
     // 이동
     for (const c of this.customers) if (!c.frozen) moveEnt(c, sdt);
+    if (this.cat && !this.cat.sleeping) moveEnt(this.cat, sdt);
+    if (this.robot) this.updateRobot(sdt);
     if (this.mode === 'floor') moveEnt(this.manager, sdt, 4.2);
     // 작업 진행률 (머리 위 막대)
     if (this.manager.busy > 0) this.manager.busy = Math.max(0.001, this.manager.busy - sdt);
 
     for (const c of this.customers) {
       if (c.bubbleT > 0) { c.bubbleT -= sdt; if (c.bubbleT <= 0) c.bubble = null; }
-      if (c.inQueue && (this.queue.indexOf(c) > 0 || this.kiosk.broken)) c.patience -= sdt;
+      if (c.inQueue && (this.queue.indexOf(c) > 0 || this.kioskDown())) c.patience -= sdt;
     }
     this.customers = this.customers.filter(c => !c.gone);
 
@@ -393,7 +447,8 @@ export class Night {
 
     // 손님 생성
     this.spawnAcc += sdt * this.spawnRate();
-    if (this.spawnAcc >= 1 && this.time < NIGHT_MIN - 12 && this.customers.length < 9) {
+    if (this.doorLocked) { this.spawnAcc = Math.min(this.spawnAcc, 1); this.addRep(-0.03 * sdt); }
+    if (this.spawnAcc >= 1 && !this.doorLocked && this.time < NIGHT_MIN - 12 && this.customers.length < 9) {
       this.spawnAcc = 0;
       shopper(this);
     }
@@ -434,6 +489,19 @@ export class Night {
     }
     if (this.s.clean < 40) this.addRep(-0.05 * sdt);
 
+    // 냉장고 문이 열려 있으면 음료가 상한다 (게임 15분마다 1개씩)
+    if (this.fridgeOpen) {
+      this.fridgeAcc += sdt * MIN_PER_SEC;
+      if (this.fridgeAcc >= 15) { this.fridgeAcc = 0; this.spoil(['water', 'coffee'], '냉장고 문이 열려 음료가 미지근해졌어요'); }
+    }
+    // 정전(보조 전원 없음): 냉장 식품이 상한다
+    if (this.outage && !this.has('ups')) {
+      this.spoilAcc += sdt * MIN_PER_SEC;
+      if (this.spoilAcc >= 12) { this.spoilAcc = 0; this.spoil(['onigiri', 'dosirak'], '정전으로 냉장 식품이 상했어요'); }
+    }
+    // 가게 고양이가 있으면 손님들이 좋아한다
+    if (this.mascot) this.addRep(0.004 * sdt);
+
     // 음악 끄기 요청 시간
     if (this.musicOffUntil && this.time >= this.musicOffUntil) {
       this.musicOffUntil = 0;
@@ -450,11 +518,51 @@ export class Night {
     if (this.time >= NIGHT_MIN) this.endNight();
   }
 
+  spoil(keys, msg) {
+    for (const k of keys) {
+      if (this.s.shelves[k] > 0) { this.s.shelves[k]--; this.stats.spoiled += PRODUCTS[k].cost; }
+    }
+    this.toast(msg, 'bad');
+  }
+
+  updateRobot(sdt) {
+    const r = this.robot;
+    r.t = (r.t || 0) + sdt;
+    if (r.work > 0) {
+      r.work -= sdt;
+      if (r.work <= 0 && r.target) {
+        if (this.spills.includes(r.target)) {
+          this.spills = this.spills.filter(s => s !== r.target);
+          this.clearAlert('spill-' + r.target.id);
+          this.addClean(6);
+          this.toast('로봇 청소기가 국물을 닦았어요.', 'good');
+        }
+        r.target = null;
+      }
+      return;
+    }
+    if (r.target && !this.spills.includes(r.target)) r.target = null;
+    if (!r.target && this.spills.length) {
+      r.target = this.spills[0];
+      const p = findPath(Math.round(r.x), Math.round(r.y), r.target.x, r.target.y);
+      r.path = p || [];
+      if (!r.path.length) { r.work = 4; sfx.mop(); }
+      else r.arrive = () => { r.work = 4; sfx.mop(); };
+    }
+    if (!r.target && !r.path.length && Math.random() < 0.004) {
+      // 한가할 땐 천천히 돌아다닌다
+      const spots = [[15, 9], [10, 7], [4, 10], [8, 3], [14, 3]];
+      const t = spots[Math.floor(Math.random() * spots.length)];
+      r.path = findPath(Math.round(r.x), Math.round(r.y), t[0], t[1]) || [];
+    }
+    moveEnt(r, sdt);
+  }
+
   spawnRate() {
     const h = this.time / 60;
     const base = h < 2 ? 1 / 5.4 : h < 4 ? 1 / 12 : 1 / 9.5; // 실제 초당 손님 수
     const repMul = 0.6 + this.s.rep / 100 * 0.8;
-    return base * repMul * this.friendsBonus;
+    return base * repMul * this.friendsBonus * (this.rain && this.s.equip.shelf ? 1.05 : 1);
   }
 
   endNight() {
@@ -523,8 +631,8 @@ const DEMAND = [
   { onigiri: 2.6, dosirak: 1.4, ramen: 1, water: 2, coffee: 3, cable: 0.3 },
 ];
 function pickWant(night, exclude = []) {
-  const d = DEMAND[Math.min(2, Math.floor(night.time / 120))];
-  const ks = PRODUCT_KEYS.filter(k => !exclude.includes(k));
+  const d = { ...DEMAND[Math.min(2, Math.floor(night.time / 120))], umbrella: night.rain ? 1.6 : 0.12 };
+  const ks = activeKeys(night.s).filter(k => !exclude.includes(k));
   let sum = ks.reduce((a, k) => a + d[k], 0);
   let r = Math.random() * sum;
   for (const k of ks) { r -= d[k]; if (r <= 0) return k; }
@@ -549,7 +657,7 @@ async function shopper(night) {
       night.stats.lostSales += PRODUCTS[w].price;
       night.addRep(-0.5);
       // 같은 분류 대체품을 고를 수도 있다
-      const alt = PRODUCT_KEYS.find(k => k !== w && PRODUCTS[k].cat === PRODUCTS[w].cat && night.s.shelves[k] > 0);
+      const alt = activeKeys(night.s).find(k => k !== w && PRODUCTS[k].cat === PRODUCTS[w].cat && night.s.shelves[k] > 0);
       if (alt && Math.random() < 0.5) {
         const sp = PRODUCT_SPOT[alt][0];
         await night.walk(c, sp);

@@ -353,10 +353,10 @@ function faceDetails(p, spec, expr, fw, fh) {
   if (spec.tired) {
     for (const bx of [lx + 1, rx + 1]) for (let i = 0; i < 4; i++) if ((i & 1) === 0) p.px(bx + i, ey + 4, '#9a6a8a');
   }
-  // 수염 자국
+  // 수염 자국: 턱 주변에만 옅게
   if (spec.stubble) {
-    for (let y = CY + 9; y < CY + 15; y++) for (let x = CX - 8; x <= CX + 8; x++) {
-      if (((x + y) & 1) === 0 && p.colorAt(x, y) === skin[2] || p.colorAt(x, y) === skin[1] && ((x * 3 + y) % 4 === 0)) p.px(x, y, '#9a7a80');
+    for (let y = CY + 12; y <= CY + 15; y++) for (let x = CX - 6; x <= CX + 6; x++) {
+      if (((x + y) & 1) === 0 && p.colorAt(x, y) === skin[2]) p.px(x, y, skin[1]);
     }
   }
   // 주름 (할아버지)
@@ -457,6 +457,59 @@ function rainDrops(p) {
   }
 }
 
+// 길고양이 (치즈 태비)
+export function drawCat(expr = 'normal') {
+  const p = new Painter(W, H);
+  p.material('fur', 'hairBlond');
+  p.material('chest', 'white');
+  p.material('earIn', 'pink', { outline: false });
+  p.background((x, y) => BG.green[Math.max(0, Math.min(2, Math.round(2 - y / H * 1.8 + BAYER4[y & 3][x & 3] * 0.9)))]);
+  const angry = expr === 'angry';
+  // 몸통
+  p.fill(ell(32, 66, 22, 18), 'fur', 1, sphereShade(26, 56, 24, 18));
+  p.fill(ell(32, 62, 9, 10), 'chest', 1.5, sphereShade(30, 58, 10, 10));
+  // 귀
+  const earL = angry ? [[13, 26], [16, 10], [26, 20]] : [[14, 24], [17, 6], [27, 18]];
+  const earR = angry ? [[51, 26], [48, 10], [38, 20]] : [[50, 24], [47, 6], [37, 18]];
+  p.fill(poly(earL), 'fur', 2, () => 2.8);
+  p.fill(poly(earR), 'fur', 2, () => 2.2);
+  p.fill(poly(earL.map(([x, y], i) => i === 1 ? [x + 1, y + 4] : [x + (i === 0 ? 3 : -2), y - 1])), 'earIn', 2.1, () => 2);
+  p.fill(poly(earR.map(([x, y], i) => i === 1 ? [x - 1, y + 4] : [x + (i === 0 ? -3 : 2), y - 1])), 'earIn', 2.1, () => 1);
+  // 머리
+  p.fill(ell(32, 34, 19, 15), 'fur', 3, (x, y) => {
+    let t = sphereShade(26, 28, 22, 18)(x, y) + 0.3;
+    // 이마 줄무늬
+    if (y < 28 && [29, 32, 35].some(sx => Math.abs(x - sx - (y - 20) * 0.05) < 0.8)) t -= 1.3;
+    // 볼 줄무늬
+    if (Math.abs(Math.abs(x - 32) - 15) < 2.5 && [32, 35].some(sy => Math.abs(y - sy) < 0.7)) t -= 1.2;
+    return t;
+  });
+  // 주둥이
+  p.fill(ell(32, 41, 8, 5.5), 'chest', 3.5, sphereShade(30, 39, 9, 6));
+  p.resolve();
+  const eyeY = 32;
+  const eye = { G: '#6cbf79', g: '#3f8a59', P: '#0b0916', h: '#ffffff', L: '#3a2410' };
+  const eyes = {
+    normal: ['.LLLL.', 'LGGPGL', 'LGhPgL', 'LgGPgL', '.LLLL.'],
+    happy: ['......', '.L..L.', 'L....L', '......', '......'],
+    angry: ['L.....', 'LLLLL.', 'LGGPGL', '.LgPgL', '..LLL.'],
+    surprised: ['.LLLL.', 'LGPPGL', 'LGhPPL', 'LgPPgL', '.LLLL.'],
+    sad: ['..LLL.', '.LGPGL', 'LGhPgL', 'LgGPgL', '.LLLL.'],
+  };
+  const e = eyes[expr] || eyes.normal;
+  p.pattern(21, eyeY - 2, e, eye);
+  p.pattern(37, eyeY - 2, e, eye, true);
+  // 코와 입
+  p.pattern(30, 38, ['PPPP', '.PP.'], { P: '#e98db4' });
+  p.pattern(28, 40, ['..LL..', '.L..L.', 'L....L'].map(r => r), { L: '#3a2410' });
+  if (expr === 'surprised' || expr === 'angry') p.pattern(31, 42, ['DD', 'DD'], { D: '#7a2f5a' });
+  // 수염
+  for (const [x0, dir] of [[22, -1], [42, 1]]) {
+    for (let i = 0; i < 9; i++) { p.px(x0 + dir * i, 40 + Math.round(i * 0.15), '#fffbea'); p.px(x0 + dir * i, 43 + Math.round(i * 0.35), '#fffbea'); }
+  }
+  return p;
+}
+
 // 키오스크(무인 계산대) 화면 얼굴
 export function drawKiosk(expr = 'normal') {
   const p = new Painter(W, H);
@@ -521,6 +574,28 @@ export const CHARACTERS = {
     sprite: { hair: 'hairPink', cloth: 'purple', pants: 'plum', skin: 'skinLight', style: 'long' },
   },
   kiosk: { name: '무인 계산대', role: '', kiosk: true },
+  power: { name: '전력 관리 시스템', role: '', kiosk: true },
+  grandpa: {
+    name: '매일 오는 할아버지', role: '',
+    spec: { skin: 'skinTan', hair: 'hairGray', hairStyle: 'thin', outfit: 'cardigan', cloth: 'beige', shirt: 'cream', glasses: 'round', wrinkles: true, bg: 'amber', eyes: 'brown', faceW: 13.4, jaw: 0.12, brow: '#e3e6ee' },
+    sprite: { hair: 'hairGray', cloth: 'beige', pants: 'suit', skin: 'skinTan' },
+  },
+  fakehq: {
+    name: '자칭 본사 직원', role: '',
+    spec: { skin: 'skinLight', hair: 'hairBrown', hairStyle: 'short', outfit: 'vest', cloth: 'shirt', accRamp: 'vest', headwear: 'cap', bg: 'teal', eyes: 'dark', faceW: 13.6, jaw: 0.22, stubble: true },
+    sprite: { hair: 'hairBrown', cloth: 'vest', pants: 'suit', skin: 'skinLight', hat: 'vest' },
+  },
+  drunk: {
+    name: '술 취한 손님', role: '',
+    spec: { skin: 'skinTan', hair: 'hairBrown', hairStyle: 'messy', outfit: 'suit', cloth: 'suit', bg: 'plum', eyes: 'brown', blush: true, stubble: true, faceW: 13.8, jaw: 0.1, forceExprMap: { normal: 'sleepy' } },
+    sprite: { hair: 'hairBrown', cloth: 'suit', pants: 'suit', skin: 'skinTan' },
+  },
+  rowdy: {
+    name: '소란 피우는 손님', role: '',
+    spec: { skin: 'skinLight', hair: 'hairBlack', hairStyle: 'short', outfit: 'hoodie', cloth: 'olive', acc2Ramp: 'suit', headwear: 'beanie', accRamp: 'suit', bg: 'amber', eyes: 'dark', stubble: true, faceW: 14, jaw: 0.08 },
+    sprite: { hair: 'hairBlack', cloth: 'olive', pants: 'suit', skin: 'skinLight', hat: 'suit' },
+  },
+  cat: { name: '길 잃은 고양이', role: '', cat: true },
 };
 
 // 이름 없는 손님(미결제, 쏟은 국물 등)을 위한 무작위 조합
@@ -560,7 +635,8 @@ export function portraitCanvas(key, spec, expr = 'normal', scale = 1) {
   if (cache.has(k)) return cache.get(k);
   let p;
   if (spec && spec.kiosk) p = drawKiosk(expr);
-  else p = drawPortrait({ ...spec, expr: spec.forceExpr || expr });
+  else if (spec && spec.cat) p = drawCat(expr);
+  else p = drawPortrait({ ...spec, expr: spec.forceExpr || (spec.forceExprMap && spec.forceExprMap[expr]) || expr });
   const c = p.toCanvas(scale);
   cache.set(k, c);
   return c;
