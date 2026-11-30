@@ -47,13 +47,14 @@ canvas { image-rendering: pixelated; image-rendering: crisp-edges; }
 .hud-block.clock b { font-family: 'Galmuri11'; font-weight: bold; font-size: 16px; color: var(--gold3); letter-spacing: 1px; }
 .moon { width: 10px; height: 10px; background: var(--gold3); box-shadow: inset -3px -1px 0 var(--ink); }
 #hudMoney { min-width: 86px; text-align: right; }
-.bar { width: 64px; height: 10px; background: #2a1a2a; box-shadow: 0 0 0 1px #000; position: relative; }
+.bar { width: 48px; height: 10px; background: #2a1a2a; box-shadow: 0 0 0 1px #000; position: relative; }
 .bar i { position: absolute; left: 0; top: 0; bottom: 0; width: 50%; background: var(--good);
   box-shadow: inset 0 2px 0 #ffffff44, inset 0 -2px 0 #00000044; transition: width .3s steps(6); }
 .bar.rep i { background: var(--gold2); }
 .bar.clean i { background: var(--teal); }
+.bar.sec i { background: #a3c4f0; }
 .bar i.low { background: var(--bad); }
-.where { flex: 1; justify-content: center; }
+.where { flex: 1; justify-content: center; white-space: nowrap; overflow: hidden; }
 .where b { color: #9ae8d2; }
 .where.floor b { color: var(--warn); }
 .speed { gap: 2px; padding: 0 4px; }
@@ -161,7 +162,7 @@ canvas { image-rendering: pixelated; image-rendering: crisp-edges; }
 .ico canvas { width: 20px; height: 20px; display: block; }
 
 /* ───── 토스트 ───── */
-#toasts { position: absolute; left: 8px; bottom: 8px; display: flex; flex-direction: column-reverse; gap: 4px; pointer-events: none; max-width: 420px; }
+#toasts { position: absolute; left: 50%; transform: translateX(-50%); top: 40px; display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none; width: 460px; }
 .toast { padding: 5px 9px; background: #120c1ce6; color: var(--cream); box-shadow: 0 0 0 1px var(--gold); font-size: 12px; animation: tin .2s steps(3); }
 .toast.good { box-shadow: 0 0 0 1px var(--good); color: #c8f0c0; }
 .toast.bad { box-shadow: 0 0 0 1px var(--bad); color: #ffc0b8; }
@@ -238,3 +239,27 @@ canvas { image-rendering: pixelated; image-rendering: crisp-edges; }
 .idle-tips ul { margin: 4px 0 0; padding-left: 14px; line-height: 19px; font-size: 11px; }
 .idle-tips em { font-style: normal; color: var(--bad); }
 .idle-tips kbd { font-family: 'Galmuri9'; background: var(--ink); color: var(--gold3); padding: 0 3px; box-shadow: 0 0 0 1px var(--gold); }
+
+/* ───── 2차: 영업 준비 탭 / 장비 / 단골 수첩 ───── */
+.ptabs { margin: 6px 0 12px; }
+.ptabs button { padding: 7px; font-size: 13px; }
+.equip-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ecard { display: flex; gap: 10px; align-items: center; padding: 8px 10px; background: #0c1030aa; box-shadow: inset 0 0 0 1px #4a62d8; }
+.ecard.own { box-shadow: inset 0 0 0 1px var(--good); background: #10302aaa; }
+.eicon { width: 36px; height: 36px; flex: none; background: var(--ink); box-shadow: 0 0 0 1px #000; }
+.einfo { flex: 1; }
+.einfo b { color: #ffe060; font-weight: normal; }
+.einfo p { margin: 3px 0 0; font-size: 11px; line-height: 15px; color: #dde6ff; }
+.ebuy { flex: none; }
+.big.small { padding: 6px 10px; font-size: 12px; }
+.big:disabled { opacity: .45; cursor: not-allowed; filter: none; }
+.owned { color: var(--good); font-size: 12px; }
+.notes-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ncard { display: flex; gap: 10px; padding: 8px; background: #0c1030aa; box-shadow: inset 0 0 0 1px #4a62d8; }
+.ncard canvas { width: 64px; height: 64px; flex: none; box-shadow: 0 0 0 2px var(--ink), 0 0 0 3px var(--sky); }
+.ncard.unknown canvas { filter: brightness(0) saturate(0); opacity: .55; }
+.ncard b { color: #ffe060; font-weight: normal; }
+.ncard p { margin: 4px 0 0; font-size: 11px; line-height: 15px; color: #dde6ff; }
+.stars { color: var(--gold2); font-size: 11px; letter-spacing: 1px; }
+.title-menu .big small, .tsub { display: block; font-size: 10px; font-weight: normal; margin-top: 2px; }
+.title-cast canvas { width: 84px; height: 84px; }

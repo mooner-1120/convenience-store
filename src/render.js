@@ -1,6 +1,6 @@
 // 매장 화면 그리기 (CCTV / 매장 시야)
 import { T, VIEW_W, VIEW_H, renderStatic, renderStock, drawSpill, drawOutside, BLIND, SHELVES } from './store.js';
-import { spriteFrame, drawBubble, drawText } from './sprites.js';
+import { spriteFrame, drawBubble, drawText, catFrame, robotFrame } from './sprites.js';
 import { BAYER4, RAMPS } from './palette.js';
 
 const MANAGER_LOOK = { hair: 'hairBlack', cloth: 'vest', pants: 'navy', skin: 'skinLight' };
@@ -26,13 +26,26 @@ export function render(g, night, t, hover) {
   g.imageSmoothingEnabled = false;
   g.drawImage(staticCanvas, 0, 0);
   drawOutside(g, t, night.rain);
-  renderStock(g, night.s.shelves, true);
+  renderStock(g, { ...night.s.shelves, __noUmbrella: !night.s.equip.shelf }, true);
+  drawEquipment(g, night, t);
+  if (night.fridgeOpen) drawFridgeOpen(g, t);
   drawKioskScreen(g, night, t);
   drawTrash(g, night);
   for (const s of night.spills) drawSpill(g, s, t);
 
+  // 로봇 청소기 · 고양이
+  if (night.robot && (night.mode !== 'floor' || night.canSee(night.robot)) && night.cctvOn()) {
+    g.drawImage(robotFrame(t), Math.round(night.robot.x * T + 1), Math.round(night.robot.y * T + 7));
+  }
+  const cat = night.cat || (night.mascot ? { x: 7.4, y: 10, sleeping: true, dir: 'left', walk: 0 } : null);
+  if (cat && night.canSee(cat)) {
+    const f = cat.path && cat.path.length ? Math.floor(cat.walk * 5) % 2 : 0;
+    g.drawImage(catFrame(cat.dir === 'right' ? 'right' : 'left', f, cat.sleeping), Math.round(cat.x * T + 1), Math.round(cat.y * T + 5));
+    if (cat.sleeping && (t * 0.8 | 0) % 2) drawBubble(g, cat.x * T + 12, cat.y * T + 4, 'z', '#6b55a8');
+  }
+
   // 사람들 (y 순서)
-  const ents = night.customers.filter(c => night.mode === 'backroom' ? !BLIND(Math.round(c.x), Math.round(c.y)) : night.canSee(c));
+  const ents = night.customers.filter(c => night.canSee(c));
   const list = ents.map(c => ({ e: c, look: c.sprite }));
   if (night.mode === 'floor') list.push({ e: night.manager, look: MANAGER_LOOK, mgr: true });
   list.sort((a, b) => a.e.y - b.e.y);
@@ -40,6 +53,15 @@ export function render(g, night, t, hover) {
     const moving = e.path && e.path.length > 0;
     const frame = moving ? [1, 0, 2, 0][Math.floor(e.walk * 4) % 4] : 0; // 왼발-모음-오른발-모음
     const spr = spriteFrame(look, e.dir || 'down', frame);
+    if (e.lying) {
+      // 쓰러진 손님: 옆으로 눕힌다
+      g.save();
+      g.translate(Math.round(e.x * T + T / 2), Math.round(e.y * T + T - 4));
+      g.rotate(-Math.PI / 2);
+      g.drawImage(spriteFrame(look, 'down', 0), -10, -7);
+      g.restore();
+      continue;
+    }
     const px = Math.round(e.x * T + T / 2 - 7);
     const py = Math.round(e.y * T + T - 19 - (frame !== 0 ? 1 : 0)); // 발을 디딜 때 몸이 살짝 들린다
     // 그림자
@@ -53,6 +75,11 @@ export function render(g, night, t, hover) {
     }
   }
 
+  // 정전: 매장이 어두워진다
+  if (night.outage) {
+    g.fillStyle = night.has('ups') ? 'rgba(6,8,24,0.45)' : 'rgba(6,8,24,0.62)';
+    g.fillRect(0, 0, VIEW_W, VIEW_H);
+  }
   // 매장 시야 안개
   if (night.mode === 'floor') drawFog(g, night);
 
@@ -76,7 +103,83 @@ export function render(g, night, t, hover) {
     g.strokeRect(r[0] + 0.5, r[1] + 0.5, r[2] - 1, r[3] - 1);
   }
 
-  if (night.mode === 'backroom') drawCCTV(g, night, t);
+  if (night.mode === 'backroom') {
+    if (!night.cctvOn()) drawNoSignal(g, night, t);
+    else drawCCTV(g, night, t);
+  }
+}
+
+function drawEquipment(g, night, t) {
+  const e = night.s.equip;
+  const D = '#120c1c';
+  // 출입문 잠금 표시
+  const dy = 11 * T;
+  if (night.doorLocked) {
+    g.fillStyle = (t * 2 | 0) % 2 ? '#e05a54' : '#a8392e';
+    g.fillRect(9 * T, dy + 6, 2 * T, 3);
+    g.fillStyle = D; g.fillRect(10 * T - 3, dy + 3, 6, 8);
+    g.fillStyle = '#e8c050'; g.fillRect(10 * T - 2, dy + 5, 4, 5);
+  }
+  // 도난 감지기: 문 양옆 기둥
+  if (e.sensor) {
+    for (const x of [9 * T - 4, 11 * T + 1]) {
+      g.fillStyle = D; g.fillRect(x - 1, 10 * T - 2, 5, 18);
+      g.fillStyle = '#c8cede'; g.fillRect(x, 10 * T - 1, 3, 16);
+      g.fillStyle = '#9ea6c0'; g.fillRect(x + 2, 10 * T - 1, 1, 16);
+      g.fillStyle = (t * 2 | 0) % 2 ? '#55ff9a' : '#1b5552'; g.fillRect(x + 1, 10 * T + 1, 1, 2);
+    }
+  }
+  // 비상벨: 직원 문 옆 벽
+  if (e.alarm) {
+    g.fillStyle = D; g.fillRect(15 * T + 4, 3, 9, 9);
+    g.fillStyle = '#c02838'; g.fillRect(15 * T + 5, 4, 7, 7);
+    g.fillStyle = '#ff8f7a'; g.fillRect(15 * T + 6, 5, 2, 2);
+  }
+  // 추가 CCTV: 왼쪽 아래 구석 카메라
+  if (e.cam2) {
+    g.fillStyle = D; g.fillRect(4, 10 * T - 2, 9, 6);
+    g.fillStyle = '#d8def0'; g.fillRect(5, 10 * T - 1, 7, 4);
+    g.fillStyle = (t * 1.5 | 0) % 2 ? '#ff4040' : '#6b1f28'; g.fillRect(6, 10 * T, 1, 1);
+  }
+  // 보조 전원 표시 (벽 콘센트 옆 배터리)
+  if (e.ups) {
+    g.fillStyle = D; g.fillRect(14 * T + 4, 3, 9, 7);
+    g.fillStyle = night.outage ? ((t * 3 | 0) % 2 ? '#f7d046' : '#a8650c') : '#6cbf79'; g.fillRect(14 * T + 5, 4, 7, 5);
+    g.fillStyle = D; g.fillRect(14 * T + 12, 5, 1, 3);
+  }
+  // 우비 손님 동생의 그림
+  if (night.s.flags.drawing) {
+    const x = 15 * T + 2, y = 3 * T + 2;
+    g.fillStyle = D; g.fillRect(x - 1, y - 1, 12, 10);
+    g.fillStyle = '#fffbea'; g.fillRect(x, y, 10, 8);
+    g.fillStyle = '#e8c050'; g.fillRect(x + 2, y + 3, 6, 4);
+    g.fillStyle = '#4762ad'; g.fillRect(x + 1, y + 1, 2, 1); g.fillRect(x + 7, y + 1, 2, 1);
+    g.fillStyle = '#e05a54'; g.fillRect(x + 4, y + 4, 2, 3);
+  }
+}
+
+function drawFridgeOpen(g, t) {
+  // 가운데 냉장고 문짝이 열려 있고 찬 기운이 새어 나온다
+  const x = 3 * T, y = T - 2;
+  g.fillStyle = '#120c1c'; g.fillRect(x + 1, y + 2, 4, T + 6);
+  g.fillStyle = '#a3c4f0'; g.fillRect(x + 2, y + 3, 2, T + 4);
+  g.fillStyle = 'rgba(216,236,255,0.55)';
+  for (let i = 0; i < 6; i++) {
+    const mx = x + 2 + ((i * 7 + Math.floor(t * 8)) % 24), my = y + T + 4 + ((i * 3 + Math.floor(t * 5)) % 10);
+    g.fillRect(mx, my, 3, 1);
+  }
+}
+
+function drawNoSignal(g, night, t) {
+  for (let y = 0; y < VIEW_H; y += 4) for (let x = 0; x < VIEW_W; x += 4) {
+    const v = Math.random();
+    g.fillStyle = v < 0.5 ? '#0a0e1c' : v < 0.8 ? '#1c2438' : '#3a4560';
+    g.fillRect(x, y, 4, 4);
+  }
+  g.fillStyle = '#06081a'; g.fillRect(VIEW_W / 2 - 60, VIEW_H / 2 - 14, 120, 28);
+  g.fillStyle = '#e05a54'; g.fillRect(VIEW_W / 2 - 60, VIEW_H / 2 - 14, 120, 2);
+  drawText(g, VIEW_W / 2 - 13, VIEW_H / 2 - 6, 'CAM1', '#ff8f7a');
+  if ((t * 2 | 0) % 2) drawText(g, VIEW_W / 2 - 9, VIEW_H / 2 + 2, '- -', '#ff8f7a');
 }
 
 function progress(g, x, y, w, f) {
@@ -145,6 +248,12 @@ function drawFog(g, night) {
 }
 
 function drawCCTV(g, night, t) {
+  if (!night.has('cam2')) drawBlind(g);
+  // 화면 톤 + 주사선
+  cctvTone(g, night, t);
+}
+
+function drawBlind(g) {
   // 사각지대 노이즈
   const ng = noiseCanvas.getContext('2d');
   for (let y = 0; y < 4 * T; y += 2) for (let x = 0; x < 2 * T; x += 2) {
@@ -155,7 +264,9 @@ function drawCCTV(g, night, t) {
   g.globalAlpha = 0.92;
   g.drawImage(noiseCanvas, 0, 7 * T);
   g.globalAlpha = 1;
-  // 화면 톤 + 주사선
+}
+
+function cctvTone(g, night, t) {
   g.fillStyle = 'rgba(60,255,170,0.07)';
   g.fillRect(0, 0, VIEW_W, VIEW_H);
   g.fillStyle = 'rgba(0,0,0,0.13)';
@@ -189,6 +300,8 @@ export function hitTest(night, tx, ty) {
       return { kind: 'shelf', key: k, rect: [x0 * T, y0 * T - (k === 'fridge' ? 6 : 0), (Math.max(...xs) - x0 + 1) * T, (Math.max(...ys) - y0 + 1) * T + (k === 'fridge' ? 6 : 0)], label: `${sh.name} 채우기` };
     }
   }
+  if (night.fridgeOpen && ty === 1 && tx >= 1 && tx <= 6) return { kind: 'fridge', rect: [T, T - 6, 6 * T, T + 6], label: '냉장고 문 닫기' };
+  if (ty === 11 && (tx === 9 || tx === 10)) return { kind: 'door', rect: [9 * T, 11 * T, 2 * T, T], label: '출입문 잠금장치 점검 (보안)' };
   if (tx >= 16 && tx <= 17 && ty >= 4 && ty <= 5) return { kind: 'kiosk', rect: [16 * T, 4 * T - 6, 2 * T, 2 * T + 6], label: night.kiosk.broken ? '계산대 재부팅' : '무인 계산대' };
   if (tx === 13 && ty === 1) return { kind: 'trash', rect: [13 * T, T - 6, T, T + 6], label: '쓰레기통 비우기' };
   if ((tx === 16 || tx === 17) && ty <= 2) return { kind: 'staff', rect: [16 * T, 0, 2 * T, T + 4], label: '뒷방으로 돌아가기' };

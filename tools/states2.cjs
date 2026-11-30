@@ -1,0 +1,32 @@
+// 2차 기능 화면 점검: 장비 탭, 단골 수첩, 정전/냉장고/고양이/취객/소란
+const { chromium } = require('playwright');
+const http = require('http'); const fs = require('fs'); const path = require('path');
+const root = path.resolve(__dirname, '..');
+const types = { '.html':'text/html', '.js':'text/javascript', '.css':'text/css', '.woff2':'font/woff2' };
+const srv = http.createServer((q, r) => { const f = path.join(root, decodeURIComponent(q.url.split('?')[0])); fs.readFile(f, (e, d) => { if (e) { r.writeHead(404); r.end(); return; } r.writeHead(200, { 'content-type': types[path.extname(f)] }); r.end(d); }); });
+const out = process.argv[2];
+srv.listen(0, async () => {
+  const b = await chromium.launch(); const pg = await b.newPage({ viewport: { width: 976, height: 664 } });
+  pg.on('pageerror', e => console.log('pageerror:', e.message, e.stack));
+  pg.on('console', m => { if (m.type() === 'error') console.log('console.error:', m.text()); });
+  await pg.goto(`http://localhost:${srv.address().port}/index.html`); await pg.waitForTimeout(500);
+  await pg.click('#btnStart'); await pg.waitForTimeout(200);
+  await pg.evaluate(() => { const s = window.__game.save; s.day = 1; s.money = 700000; s.security = 48; Object.assign(s.story, { pajama: 1, suit: 2, grandpa: 1, cat: 1, raincoat: 3 }); s.flags.grandpaItem = 'coffee'; window.__game.orderScreen('equip'); });
+  await pg.waitForTimeout(300); await pg.screenshot({ path: out + '/p-equip.png' });
+  await pg.click('.ecard[data-e="sensor"] .ebuy button'); await pg.click('.ecard[data-e="shelf"] .ebuy button'); await pg.click('.ecard[data-e="robot"] .ebuy button');
+  await pg.waitForTimeout(200); await pg.click('.ptabs button[data-tab="notes"]'); await pg.waitForTimeout(300); await pg.screenshot({ path: out + '/p-notes.png' });
+  await pg.click('.ptabs button[data-tab="order"]'); await pg.waitForTimeout(200); await pg.screenshot({ path: out + '/p-order.png' });
+  await pg.click('#oGo'); await pg.waitForTimeout(500);
+  await pg.evaluate(() => { const n = window.__game.night; n.schedule = n.schedule.filter(e => e.type === 'tutorial2'); n.prompts.forEach(p => n.answer(p, 'skip')); n.speed = 3; });
+  const ev = t => pg.evaluate(t => { const n = window.__game.night; n.schedule.push({ at: n.time + 0.1, type: t }); }, t);
+  await pg.waitForTimeout(500);
+  await ev('outage'); await ev('fridge'); await ev('cat');
+  await pg.waitForTimeout(7000); await pg.screenshot({ path: out + '/n-outage.png' });
+  await pg.evaluate(() => { const n = window.__game.night; for (const p of [...n.prompts]) n.answer(p, p.choices.find(c => c.id === 'breaker') ? 'breaker' : p.choices[0].id); });
+  await ev('drunk'); await ev('rowdy'); await ev('spill');
+  await pg.waitForTimeout(9000); await pg.screenshot({ path: out + '/n-drunk.png' });
+  await pg.evaluate(() => { const n = window.__game.night; n.goFloor(); n.clickTile(9, 11); });
+  await pg.waitForTimeout(2500); await pg.screenshot({ path: out + '/n-floor.png' });
+  console.log(await pg.evaluate(() => { const n = window.__game.night; return JSON.stringify({ sec: n.s.security, rep: n.s.rep, prompts: n.prompts.map(p => p.speaker.name), alerts: n.alerts.map(a => a.text), robot: n.robot && [n.robot.x, n.robot.y] }); }));
+  await b.close(); srv.close();
+});

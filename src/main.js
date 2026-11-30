@@ -1,6 +1,8 @@
 import { Night, newGame, NIGHT_MIN } from './game.js';
 import { initRender, render, renderTitleBg, hitTest } from './render.js';
-import { PRODUCTS, PRODUCT_KEYS, SHELVES, T, VIEW_W, VIEW_H, itemIcon } from './store.js';
+import { PRODUCTS, PRODUCT_KEYS, SHELVES, T, VIEW_W, VIEW_H, itemIcon, activeKeys } from './store.js';
+import { EQUIP, EQUIP_KEYS } from './equipment.js';
+import { saveGame, loadGame, clearSave } from './save.js';
 import { CHARACTERS, portraitCanvas } from './portraits.js';
 import { initAudio, sfx, setMusic, isMusicOn, setMuted, isMuted } from './audio.js';
 import { BAYER4 } from './palette.js';
@@ -52,13 +54,13 @@ document.querySelectorAll('.ico').forEach(sp => {
 function toast(text, kind = '') {
   const t = el('div', 'toast ' + kind, text);
   $('#toasts').prepend(t);
-  setTimeout(() => t.remove(), 3600);
+  setTimeout(() => t.remove(), 3000);
   while ($('#toasts').children.length > 3) $('#toasts').lastChild.remove();
 }
 
 // ───────────────────────── 대화창
 let shownPromptId = null, typed = 0, fullText = '', typeAcc = 0;
-let microStart = 0;
+let microStart = 0, microRate = 4.2;
 
 function speakerPortrait(sp, expr) {
   if (!sp) return null;
@@ -111,7 +113,7 @@ function updateDialog(dt, t) {
     const pc = speakerPortrait(p.speaker, p.expr);
     if (pc) fg.drawImage(pc, 0, 0);
     buildChoices(p);
-    if (p.kind === 'microwave') microStart = performance.now();
+    if (p.kind === 'microwave') { microStart = performance.now(); microRate = (p.data && p.data.rate) || 4.2; }
   }
   // 타자기 효과
   if (typed < fullText.length) {
@@ -157,7 +159,7 @@ function updateDialog(dt, t) {
 
 function microTemp() {
   const s = (performance.now() - microStart) / 1000;
-  return 18 + s * 4.2 + Math.sin(s * 9) * 0.15;
+  return 18 + s * microRate + Math.sin(s * 9) * 0.15;
 }
 
 const KIND_LABEL = { yes: '들어주기', alt: '대안', no: '거절', check: '확인', report: '신고' };
@@ -270,7 +272,7 @@ function updateStock() {
   if (!stockBuilt) {
     stockBuilt = true;
     box.innerHTML = '';
-    for (const k of PRODUCT_KEYS) {
+    for (const k of activeKeys(save)) {
       const r = el('div', 'srow');
       r.dataset.k = k;
       r.appendChild(itemIcon(k, 2.5));
@@ -300,10 +302,13 @@ function updateHUD() {
   $('#hudRepBar').classList.toggle('low', save.rep < 25);
   $('#hudCleanBar').style.width = save.clean + '%';
   $('#hudCleanBar').classList.toggle('low', save.clean < 40);
+  $('#hudSec').textContent = Math.round(save.security);
+  $('#hudSecBar').style.width = save.security + '%';
+  $('#hudSecBar').classList.toggle('low', save.security < 40);
   if (night) {
     const floor = night.mode === 'floor';
     const m = night.manager;
-    $('#hudWhere').textContent = floor ? (m.busy > 0 ? `매장 · ${m.busyLabel}` : '매장 · 직접 관리 중') : '뒷방 · CCTV 감시 중';
+    $('#hudWhere').textContent = floor ? (m.busy > 0 ? m.busyLabel : '매장에서 관리 중') : (night.cctvOn() ? '뒷방 · CCTV' : '뒷방 · CCTV 꺼짐');
     $('#hudWhere').parentElement.classList.toggle('floor', floor);
     document.querySelector('[data-act="cctv"]').classList.toggle('on', !floor);
     document.querySelector('[data-act="floor"]').classList.toggle('on', floor);
@@ -377,7 +382,7 @@ function openStorage(tab) {
   let body = '';
   if (tab === 'stock') {
     body = `<table class="tbl"><tr><th></th><th>상품</th><th class="r">진열</th><th class="r">창고</th><th class="r">판매가</th></tr>` +
-      PRODUCT_KEYS.map(k => `<tr><td data-icon="${k}"></td><td>${PRODUCTS[k].name}</td><td class="r">${save.shelves[k]}/${PRODUCTS[k].cap}</td><td class="r">${save.warehouse[k]}</td><td class="r">${won(PRODUCTS[k].price)}</td></tr>`).join('') +
+      activeKeys(save).map(k => `<tr><td data-icon="${k}"></td><td>${PRODUCTS[k].name}</td><td class="r">${save.shelves[k]}/${PRODUCTS[k].cap}</td><td class="r">${save.warehouse[k]}</td><td class="r">${won(PRODUCTS[k].price)}</td></tr>`).join('') +
       `</table><p>진열대를 채우려면 [매장 나가기] 후 진열대를 클릭하세요. 창고 재고에서 꺼내 옵니다.</p>`;
   } else {
     body = night.log.length ? `<table class="tbl"><tr><th>시각</th><th>손님</th><th>상품</th></tr>` +
@@ -399,11 +404,13 @@ function openSpeaker() {
     <p>매장 스피커로 음악을 조절하거나 안내 방송을 합니다.</p>
     <button class="pbtn" data-s="music">${isMusicOn() ? '음악 끄기' : '음악 켜기'}<small>${isMusicOn() ? '잔잔한 새벽 음악이 흐르고 있어요' : '지금은 음악이 꺼져 있어요'}</small></button>
     <button class="pbtn" data-s="pay" ${cool ? 'disabled' : ''}>"계산 잊지 마세요" 안내 방송<small>${cool ? '방송 효과가 이어지는 중' : '30분 동안 손님이 계산을 덜 잊어요'}</small></button>
+    <button class="pbtn" data-s="lock">${night.doorLocked ? '출입문 잠금 해제' : '출입문 원격 잠금'}<small>${night.doorLocked ? '지금은 새 손님이 들어올 수 없어요 (평판 서서히 하락)' : '위험할 때 새 손님 입장을 막아요'}</small></button>
     <button class="pbtn" data-s="hello">"어서 오세요, 편히 둘러보세요"<small>지금 매장에 있는 손님에게 인사 (평판 소폭)</small></button>`);
   d.querySelectorAll('.pbtn').forEach(b => b.onclick = () => {
     sfx.click();
     const s = b.dataset.s;
     if (s === 'music') { setMusic(!isMusicOn()); toast(isMusicOn() ? '음악을 켰어요.' : '음악을 껐어요.'); }
+    if (s === 'lock') { night.doorLocked = !night.doorLocked; toast(night.doorLocked ? '출입문을 잠갔어요.' : '출입문 잠금을 풀었어요.', night.doorLocked ? 'bad' : 'good'); }
     if (s === 'pay') { night.announceUntil = night.time + 30; toast('안내 방송: "계산 잊지 마세요~"', 'good'); }
     if (s === 'hello') {
       const n = night.customers.length;
@@ -418,16 +425,16 @@ function openSpeaker() {
 
 function openReport() {
   if (drawerKind === 'report') { closeDrawer(); return; }
-  const target = night.prompts.find(p => p.choices.some(c => c.id === 'report'));
+  const target = night.prompts.find(p => p.choices.some(c => c.id === 'report' || c.id === 'call'));
   const d = drawer('report', `<h4>112 신고 <button class="x">×</button></h4>
     <p>정말 위험하거나 범죄가 의심될 때만 사용하세요. 잘못 신고하면 평판이 크게 떨어집니다.</p>
     ${target ? `<p>현재 상황: <b style="color:#ffe060">${target.title || target.speaker.name}</b></p>` : '<p>지금은 신고할 만한 상황이 보이지 않아요.</p>'}
-    <button class="pbtn danger" data-r="go">신고한다${save.flags.alarm ? '' : '<small>비상벨이 없어 전화 신고만 가능 (느림)</small>'}</button>
+    <button class="pbtn danger" data-r="go">신고한다${save.equip.alarm ? '<small>비상벨로 빠르게 출동 요청</small>' : '<small>비상벨이 없어 전화 신고만 가능 (느림)</small>'}</button>
     <button class="pbtn" data-r="no">취소</button>`);
   d.querySelectorAll('.pbtn').forEach(b => b.onclick = () => {
     sfx.click();
     if (b.dataset.r === 'go') {
-      if (target) night.answer(target, 'report');
+      if (target) night.answer(target, target.choices.some(c => c.id === 'report') ? 'report' : 'call');
       else { sfx.siren(); night.addRep(-4, '불필요한 신고'); toast('출동한 경찰이 허탕을 치고 돌아갔습니다.', 'bad'); }
     }
     closeDrawer();
@@ -458,8 +465,8 @@ function hideScreen() { $('#screen').classList.add('hidden'); $('#screen').inner
 
 let titleAnim = null;
 function titleScreen() {
-  save = newGame();
   night = null;
+  const saved = loadGame();
   const s = showScreen(`<div id="titleScreen">
     <canvas id="titleBg" width="320" height="192"></canvas>
     <div class="title-box">
@@ -468,13 +475,16 @@ function titleScreen() {
       <div class="tag">이상한 손님과 돌발 상황을 처리하며 아침까지 가게를 지켜라</div>
     </div>
     <div class="title-cast"></div>
-    <div class="title-menu"><button class="big" id="btnStart">영업 시작하기</button></div>
-    <div class="title-foot">폰트: Galmuri (OFL) · 그래픽·사운드: 코드로 직접 생성</div>
+    <div class="title-menu">
+      ${saved ? `<button class="big" id="btnContinue">이어하기 · ${saved.day + 1}일차 밤 준비<small class="tsub">자금 ${won(saved.money)} · 평판 ${Math.round(saved.rep)}</small></button>` : ''}
+      <button class="big ${saved ? 'ghost' : ''}" id="btnStart">${saved ? '새로 시작' : '영업 시작하기'}</button>
+    </div>
+    <div class="title-foot">폰트: Galmuri (OFL) · 그래픽·사운드: 코드로 직접 생성 · 진행은 아침마다 자동 저장</div>
   </div>`);
   const cast = s.querySelector('.title-cast');
-  for (const [k, ex] of [['pajama', 'sleepy'], ['suit', 'smug'], ['student', 'surprised'], ['raincoat', 'normal'], ['doll', 'happy']]) {
+  for (const [k, ex] of [['pajama', 'sleepy'], ['suit', 'smug'], ['grandpa', 'happy'], ['student', 'surprised'], ['raincoat', 'normal'], ['doll', 'happy'], ['cat', 'normal']]) {
     const c = document.createElement('canvas'); c.width = 64; c.height = 64;
-    c.getContext('2d').drawImage(portraitCanvas(k, CHARACTERS[k].spec, ex, 1), 0, 0);
+    c.getContext('2d').drawImage(portraitCanvas(k, CHARACTERS[k].spec || CHARACTERS[k], ex, 1), 0, 0);
     cast.appendChild(c);
   }
   const bg = s.querySelector('#titleBg').getContext('2d');
@@ -485,47 +495,105 @@ function titleScreen() {
     titleAnim = requestAnimationFrame(loop);
   };
   loop();
-  s.querySelector('#btnStart').onclick = () => { initAudio(); sfx.good(); orderScreen(); };
+  s.querySelector('#btnStart').onclick = () => {
+    if (saved && !confirm('저장된 진행을 지우고 처음부터 시작할까요?')) return;
+    clearSave();
+    save = newGame();
+    initAudio(); sfx.good(); orderScreen();
+  };
+  s.querySelector('#btnContinue')?.addEventListener('click', () => {
+    save = migrate(saved);
+    initAudio(); sfx.good(); orderScreen();
+  });
 }
 
-const RECOMMEND = { onigiri: 18, dosirak: 8, ramen: 22, water: 14, coffee: 18, cable: 4 };
-function orderScreen() {
+// 예전 저장 파일이나 빠진 값을 새 형식에 맞춘다
+function migrate(data) {
+  const base = newGame();
+  const s = { ...base, ...data };
+  s.equip = { ...base.equip, ...(data.equip || {}) };
+  s.story = { ...base.story, ...(data.story || {}) };
+  s.flags = { ...(data.flags || {}) };
+  s.warehouse = { ...base.warehouse, ...Object.fromEntries(PRODUCT_KEYS.map(k => [k, 0])), ...(data.warehouse || {}) };
+  s.shelves = { ...Object.fromEntries(PRODUCT_KEYS.map(k => [k, 0])), ...(data.shelves || {}) };
+  if (typeof s.security !== 'number') s.security = 70;
+  return s;
+}
+
+const RECOMMEND = { onigiri: 18, dosirak: 8, ramen: 22, water: 14, coffee: 18, cable: 4, umbrella: 4 };
+let prepTab = 'order';
+function orderScreen(tab = 'order') {
+  prepTab = tab;
   const nextDay = save.day + 1;
-  const order = {};
-  for (const k of PRODUCT_KEYS) order[k] = Math.max(0, RECOMMEND[k] - save.warehouse[k] - save.shelves[k]);
-  const s = showScreen(`<div class="panel">
-    <h2>${nextDay}일차 · 영업 준비 (발주)</h2>
-    <div class="sub">밤 영업 전에 상품을 발주합니다. 주문한 상품은 창고로 들어오고, 저녁 근무자가 진열대를 미리 채워 둡니다.</div>
-    <table class="tbl order"><tr><th></th><th>상품</th><th>분류</th><th class="r">원가 / 판매가</th><th class="r">보유</th><th class="r">주문</th><th class="r">금액</th></tr>
-    ${PRODUCT_KEYS.map(k => `<tr data-k="${k}"><td data-icon="${k}"></td><td>${PRODUCTS[k].name}${PRODUCTS[k].perish ? ' <small class="neg">유통기한 짧음</small>' : ''}</td><td>${PRODUCTS[k].cat}</td>
+  saveGame(save);
+  const keys = activeKeys(save);
+  const order = orderScreen.order && orderScreen.day === nextDay ? orderScreen.order : {};
+  orderScreen.order = order; orderScreen.day = nextDay;
+  for (const k of keys) if (order[k] === undefined) order[k] = Math.max(0, RECOMMEND[k] - save.warehouse[k] - save.shelves[k]);
+  const tabs = `<div class="tabs ptabs">
+    <button data-tab="order" class="${tab === 'order' ? 'on' : ''}">발주</button>
+    <button data-tab="equip" class="${tab === 'equip' ? 'on' : ''}">장비 · 보안</button>
+    <button data-tab="notes" class="${tab === 'notes' ? 'on' : ''}">단골 수첩</button></div>`;
+  let body = '';
+  if (tab === 'order') {
+    body = `<table class="tbl order"><tr><th></th><th>상품</th><th>분류</th><th class="r">원가 / 판매가</th><th class="r">보유</th><th class="r">주문</th><th class="r">금액</th></tr>
+    ${keys.map(k => `<tr data-k="${k}"><td data-icon="${k}"></td><td>${PRODUCTS[k].name}${PRODUCTS[k].perish ? ' <small class="neg">유통기한 짧음</small>' : ''}${k === 'umbrella' ? ' <small class="pos">비 오는 밤 인기</small>' : ''}</td><td>${PRODUCTS[k].cat}</td>
       <td class="r">${won(PRODUCTS[k].cost)} / ${won(PRODUCTS[k].price)}</td><td class="r">${save.warehouse[k] + save.shelves[k]}</td>
       <td class="r"><span class="qty"><button data-d="-2">−</button><b></b><button data-d="2">+</button></span></td><td class="r sum"></td></tr>`).join('')}
     </table>
     <div class="tip">
-      <b>팁</b> · 00~02시는 붐비고 진열대가 빨리 빕니다. 02~04시엔 이상한 요청이, 04~06시엔 정리할 일이 많아요.<br>
+      <b>날씨</b> · 오늘 밤은 ${nextDay % 2 === 0 ? '<b>비 소식</b>이 있어요. 우산이 잘 팔리고 정전이 잦아요.' : '맑아요.'}<br>
       <b>주의</b> · 삼각김밥·도시락은 아침에 남으면 전부 폐기됩니다. 너무 적게 시키면 품절로 평판이 내려가요.
-      ${save.flags.friends ? '<br><b>소식</b> · 어제 도와준 대학생이 오늘 친구들을 데려온대요! (손님 증가)' : ''}
-    </div>
-    <div class="row"><span>현재 자금 <b>${won(save.money)}</b> · 발주 금액 <b id="oTotal"></b> · 남는 돈 <b id="oLeft"></b></span></div>
-    <div class="row"><button class="big ghost" id="oReco">추천 수량</button><button class="big" id="oGo">영업 시작 (00:00)</button></div>
+      ${save.flags.friends ? '<br><b>소식</b> · 단골이 친구들을 데려온대요! (손님 증가)' : ''}
+    </div>`;
+  } else if (tab === 'equip') {
+    body = `<div class="sub">보안 <b class="${save.security < 50 ? 'neg' : 'pos'}">${Math.round(save.security)}</b> / 100 — 보안이 낮으면 도난과 소란이 자주 생깁니다.</div>
+    <div class="equip-grid">${EQUIP_KEYS.map(k => {
+      const e = EQUIP[k], own = !!save.equip[k];
+      return `<div class="ecard ${own ? 'own' : ''}" data-e="${k}">
+        <canvas class="eicon" width="12" height="12" data-ei="${k}"></canvas>
+        <div class="einfo"><b>${e.name}</b>${e.sec ? ` <small class="pos">보안 +${e.sec}</small>` : ''}<p>${e.desc}</p></div>
+        <div class="ebuy">${own ? '<span class="owned">설치됨</span>' : `<button class="big small" ${save.money < e.price ? 'disabled' : ''}>${won(e.price)}</button>`}</div>
+      </div>`;
+    }).join('')}</div>
+    <div class="tip"><b>팁</b> · 장비 없이도 매장 아래쪽 <b>출입문</b>을 직접 점검하면 보안이 조금 오릅니다. (한 시간에 한 번)</div>`;
+  } else {
+    body = `<div class="notes-grid">${NOTEBOOK.map(n => {
+      const st = save.story[n.key] || 0;
+      const met = st > 0;
+      return `<div class="ncard ${met ? '' : 'unknown'}"><canvas width="64" height="64" data-face="${n.key}"></canvas>
+        <div><b>${met ? CHARACTERS[n.key].name : '???'}</b><div class="stars">${'★'.repeat(Math.min(st, n.max))}${'☆'.repeat(Math.max(0, n.max - st))}</div>
+        <p>${met ? n.lines[Math.min(st, n.lines.length) - 1] : n.hint}</p></div></div>`;
+    }).join('')}</div>`;
+  }
+  const s = showScreen(`<div class="panel">
+    <h2>${nextDay}일차 · 영업 준비</h2>
+    <div class="sub">자금 <b>${won(save.money)}</b> · 평판 <b>${Math.round(save.rep)}</b> · 청결 <b>${Math.round(save.clean)}</b> · 보안 <b>${Math.round(save.security)}</b></div>
+    ${tabs}${body}
+    ${tab === 'order' ? '<div class="row"><span>발주 금액 <b id="oTotal"></b> · 남는 돈 <b id="oLeft"></b></span></div>' : ''}
+    <div class="row"><button class="big ghost" id="oTitle">타이틀로</button>${tab === 'order' ? '<button class="big ghost" id="oReco">추천 수량</button>' : ''}<button class="big" id="oGo">영업 시작 (00:00)</button></div>
   </div>`);
+  s.querySelectorAll('.ptabs button').forEach(b => b.onclick = () => { sfx.click(); orderScreen(b.dataset.tab); });
   s.querySelectorAll('[data-icon]').forEach(td => td.appendChild(itemIcon(td.dataset.icon, 2.5)));
+  s.querySelectorAll('[data-face]').forEach(cv => {
+    const k = cv.dataset.face;
+    cv.getContext('2d').drawImage(portraitCanvas(k, CHARACTERS[k].spec || CHARACTERS[k], (save.story[k] || 0) >= 3 ? 'happy' : 'normal', 1), 0, 0);
+  });
+  s.querySelectorAll('[data-ei]').forEach(cv => drawEquipIcon(cv, cv.dataset.ei));
+  const total = () => keys.reduce((a, k) => a + order[k] * PRODUCTS[k].cost, 0);
   const refresh = () => {
-    let total = 0;
+    if (tab !== 'order') return total();
     s.querySelectorAll('tr[data-k]').forEach(tr => {
       const k = tr.dataset.k;
       tr.querySelector('.qty b').textContent = order[k];
-      const sum = order[k] * PRODUCTS[k].cost;
-      tr.querySelector('.sum').textContent = won(sum);
-      total += sum;
+      tr.querySelector('.sum').textContent = won(order[k] * PRODUCTS[k].cost);
     });
-    s.querySelector('#oTotal').textContent = won(total);
-    const left = save.money - total;
+    const t = total(), left = save.money - t;
+    s.querySelector('#oTotal').textContent = won(t);
     s.querySelector('#oLeft').textContent = won(left);
     s.querySelector('#oLeft').className = left < 0 ? 'neg' : 'pos';
-    s.querySelector('#oGo').disabled = left < 0;
     s.querySelector('#oGo').style.opacity = left < 0 ? 0.5 : 1;
-    return total;
+    return t;
   };
   s.querySelectorAll('.qty button').forEach(b => b.onclick = () => {
     sfx.click();
@@ -533,22 +601,59 @@ function orderScreen() {
     order[k] = Math.max(0, Math.min(60, order[k] + +b.dataset.d));
     refresh();
   });
-  s.querySelector('#oReco').onclick = () => { sfx.click(); for (const k of PRODUCT_KEYS) order[k] = Math.max(0, RECOMMEND[k] - save.warehouse[k] - save.shelves[k]); refresh(); };
-  s.querySelector('#oGo').onclick = () => {
-    const total = refresh();
-    if (save.money - total < 0) return;
+  s.querySelector('#oReco')?.addEventListener('click', () => { sfx.click(); for (const k of keys) order[k] = Math.max(0, RECOMMEND[k] - save.warehouse[k] - save.shelves[k]); refresh(); });
+  s.querySelectorAll('.ecard .ebuy button').forEach(b => b.onclick = () => {
+    const k = b.closest('.ecard').dataset.e, e = EQUIP[k];
+    if (save.money < e.price || save.equip[k]) return;
+    save.money -= e.price;
+    save.equip[k] = true;
+    save.security = Math.min(100, save.security + e.sec);
     sfx.good();
-    save.money -= total;
-    for (const k of PRODUCT_KEYS) save.warehouse[k] += order[k];
+    saveGame(save);
+    orderScreen('equip');
+  });
+  s.querySelector('#oTitle').onclick = () => { sfx.click(); saveGame(save); titleScreen(); };
+  s.querySelector('#oGo').onclick = () => {
+    const t = total();
+    if (save.money - t < 0) { sfx.bad(); if (tab !== 'order') orderScreen('order'); return; }
+    sfx.good();
+    save.money -= t;
+    for (const k of keys) save.warehouse[k] += order[k];
+    orderScreen.order = null;
     startNight();
   };
   refresh();
 }
 
+// 단골 수첩: 이야기 진행 단계별 메모
+const NOTEBOOK = [
+  { key: 'pajama', max: 3, hint: '새벽 2시쯤, 졸린 눈으로 오는 손님이 있다던데…', lines: ['37도 삼각김밥을 좋아한다. 딱 37도.', '병원 야간 근무를 마친 간호사. 37도는 퇴근 의식.', '동료들에게 가게를 소개해 줬다. 단골 가게가 되었다.'] },
+  { key: 'suit', max: 3, hint: '중요한 전화를 기다리는 손님이 올지도.', lines: ['가게에서 합격 전화를 받았다.', '첫 출근 날 새벽에 들러 용기를 얻었다.', '팀원들에게 "우리 동네 단골집"이라고 소개했다.'] },
+  { key: 'student', max: 3, hint: '배터리가 다 된 학생이 급하게 뛰어올지도.', lines: ['휴대폰 충전을 도와줬다. 친구들을 데려온댔다.', '창가 자리에서 기말고사 공부를 했다.', 'A+를 받았다! 친구들 야식을 사 갔다.'] },
+  { key: 'raincoat', max: 3, hint: '비 오는 밤, 노란 우비를 입은 손님.', lines: ['"아까 산 것과 똑같은 것" — 동생 몫이었다.', '밖에서 기다리던 동생에게 우산을 씌워 줬다.', '동생이 그린 가게 그림을 선물로 받았다.'] },
+  { key: 'doll', max: 3, hint: '토끼 인형과 함께 오는 손님.', lines: ['토끼 몫까지 커피를 산다.', '가게에서 토끼의 생일을 축하했다.', '토끼는 할머니의 선물. 할머니가 퇴원했다.'] },
+  { key: 'grandpa', max: 4, hint: '잠이 오지 않아 밤 산책을 하는 할아버지.', lines: ['밤 산책 중에 들른다. 사 간 물건을 기억해 두자.', '"늘 먹던 그거"를 기억해 줬다.', '먼저 떠난 할머니 몫까지 두 개를 산다.', '손주네 떡집 떡을 선물로 주었다.'] },
+  { key: 'cat', max: 3, hint: '가끔 매장에 들어오는 치즈색 고양이.', lines: ['삼각김밥을 얻어먹고 나갔다.', '또 왔다. 이제 얼굴을 알아보는 것 같다.', '가게 고양이가 되었다. 문 앞 매트에서 잔다.'] },
+];
+
+function drawEquipIcon(cv, k) {
+  const g = cv.getContext('2d');
+  const P = {
+    cam2: ['............', '.########...', '.#oooooo##..', '.#oooooo#.#.', '.########...', '....##......', '...####.....', '............'],
+    sensor: ['.##......##.', '.#o#....#o#.', '.#o#....#o#.', '.#o#....#o#.', '.#o#....#o#.', '.#o#....#o#.', '.###....###.', '............'],
+    alarm: ['....####....', '..##oooo##..', '.#oooooooo#.', '.#oooooooo#.', '.#oooooooo#.', '..##oooo##..', '....####....', '............'],
+    ups: ['............', '.#########..', '.#ooooooo##.', '.#ooooooo##.', '.#ooooooo##.', '.#########..', '............', '............'],
+    robot: ['............', '...######...', '.##oooooo##.', '#oooo##oooo#', '#oooooooooo#', '.##########.', '............', '............'],
+    shelf: ['....#.......', '...###......', '..#####.....', '.#######....', '....#.......', '....#.......', '...##.......', '............'],
+  }[k];
+  const col = { cam2: '#55bfae', sensor: '#c8cede', alarm: '#e05a54', ups: '#6cbf79', robot: '#9ea6c0', shelf: '#a3c4f0' }[k];
+  P.forEach((row, y) => [...row].forEach((ch, x) => { if (ch === '.') return; g.fillStyle = ch === 'o' ? col : '#fff0a0'; g.fillRect(x, y + 2, 1, 1); }));
+}
+
 function startNight() {
   save.day += 1;
   // 저녁 근무자가 진열대를 채워 둔다
-  for (const k of PRODUCT_KEYS) {
+  for (const k of activeKeys(save)) {
     const n = Math.min(PRODUCTS[k].cap - save.shelves[k], save.warehouse[k]);
     save.shelves[k] += n; save.warehouse[k] -= n;
   }
@@ -557,7 +662,8 @@ function startNight() {
   closeDrawer();
   setSpeed(1);
   hideScreen();
-  toast(`${save.day}일차 밤 영업을 시작합니다.`);
+  toast(`${save.day}일차 밤 영업을 시작합니다.${night.rain ? ' 비가 와요.' : ''}`);
+  if (night.mascot) toast('가게 고양이가 문 앞 매트에서 졸고 있어요.', 'good');
 }
 
 function settleScreen(n) {
@@ -570,50 +676,57 @@ function settleScreen(n) {
     if (q > 0) { waste += q * PRODUCTS[k].cost; wasteList.push(`${PRODUCTS[k].name} ${q}개`); }
     save.shelves[k] = 0; save.warehouse[k] = 0;
   }
-  // 하룻밤이 지나면 청결은 아침 청소로 일부 회복
   const cleanEnd = save.clean;
   const repDelta = save.rep - st.repStart;
+  const secDelta = save.security - st.secStart;
   const soldCount = Object.values(st.sold).reduce((a, b) => a + b, 0);
   const closed = save.money < 0 || save.rep <= 0;
   const score = st.revenue / 1000 + repDelta * 3 - st.stolen / 1000 - waste / 2000;
   const grade = closed ? '폐점' : score > 150 ? 'S' : score > 110 ? 'A' : score > 75 ? 'B' : score > 40 ? 'C' : 'D';
-  save.history.push({ day: save.day, revenue: st.revenue, rep: save.rep });
+  save.history.push({ day: save.day, revenue: st.revenue, rep: save.rep, security: save.security });
   const notes = st.notes.length ? st.notes : ['특별히 기억에 남는 손님은 없었다.'];
+  const advice = [];
+  if (save.security < 50) advice.push(`보안이 ${Math.round(save.security)}까지 떨어졌어요. 도난·소란이 늘어날 거예요. ${save.equip.sensor ? '' : '도난 감지기나 '}출입문 점검을 고려해 보세요.`);
+  if (st.missed && !save.equip.cam2) advice.push('CCTV 사각지대나 매장에 나간 사이 놓친 사건이 있어요. 추가 CCTV가 도움이 돼요.');
+  if (st.spoiled > 3000 && !save.equip.ups) advice.push('정전·냉장고 문으로 상품이 상했어요. 보조 전원이 있으면 막을 수 있어요.');
   const s = showScreen(`<div class="panel">
     <h2>${save.day}일차 아침 정산 · 06:00</h2>
-    <div class="sub">${closed ? '가게를 더 이상 운영할 수 없게 되었습니다…' : '셔터 너머로 해가 뜹니다. 밤새 수고했어요.'}</div>
+    <div class="sub">${closed ? '가게를 더 이상 운영할 수 없게 되었습니다…' : '셔터 너머로 해가 뜹니다. 밤새 수고했어요.'}${closed ? '' : ' <span class="pos">· 자동 저장됨</span>'}</div>
     <div class="settle">
       <div class="card"><h5>매출</h5>
         <table class="tbl">
           <tr><td>판매 매출</td><td class="r pos">${won(st.revenue)}</td></tr>
           <tr><td>판매 수량 / 결제 손님</td><td class="r">${soldCount}개 / ${st.served}명</td></tr>
           <tr><td>품절·이탈로 놓친 매출</td><td class="r neg">${won(st.lostSales)}</td></tr>
-          <tr><td>미결제 손실</td><td class="r neg">${won(st.stolen)}${st.missed ? ` (못 본 사건 ${st.missed}건)` : ''}</td></tr>
-          <tr><td>아침 폐기 손실</td><td class="r neg">${won(waste)}</td></tr>
+          <tr><td>도난·미결제 손실</td><td class="r neg">${won(st.stolen)}${st.missed ? ` (못 본 사건 ${st.missed}건)` : ''}</td></tr>
+          <tr><td>상한 상품 · 아침 폐기</td><td class="r neg">${won(st.spoiled + waste)}</td></tr>
           <tr><td>현재 자금</td><td class="r"><b>${won(save.money)}</b></td></tr>
         </table></div>
       <div class="card"><h5>가게 상태</h5>
         <table class="tbl">
           <tr><td>평판</td><td class="r">${Math.round(st.repStart)} → <b>${Math.round(save.rep)}</b> <span class="${repDelta >= 0 ? 'pos' : 'neg'}">(${repDelta >= 0 ? '+' : ''}${Math.round(repDelta)})</span></td></tr>
+          <tr><td>보안</td><td class="r">${Math.round(st.secStart)} → <b>${Math.round(save.security)}</b> <span class="${secDelta >= 0 ? 'pos' : 'neg'}">(${secDelta >= 0 ? '+' : ''}${Math.round(secDelta)})</span></td></tr>
           <tr><td>청결</td><td class="r">${Math.round(cleanEnd)}</td></tr>
-          <tr><td>계산 대기 이탈</td><td class="r">${st.walkouts}명</td></tr>
-          <tr><td>미끄럼 사고</td><td class="r">${st.slips}건</td></tr>
+          <tr><td>계산 대기 이탈 / 미끄럼</td><td class="r">${st.walkouts}명 / ${st.slips}건</td></tr>
           <tr><td>폐기 상품</td><td class="r">${wasteList.join(', ') || '없음'}</td></tr>
           <tr><td>오늘 밤 등급</td><td class="r grade">${grade}</td></tr>
         </table></div>
     </div>
     <div class="card" style="margin-top:14px;background:#0c1030aa;box-shadow:inset 0 0 0 1px #4a62d8;padding:10px 12px">
-      <h5 style="margin:0 0 6px;color:#e8c050">기억에 남는 손님</h5>
+      <h5 style="margin:0 0 6px;color:#e8c050">기억에 남는 손님 · 사건</h5>
       <ul class="notes">${notes.map(t => `<li>${t}</li>`).join('')}</ul>
+      ${advice.length ? `<h5 style="margin:10px 0 6px;color:#9ae8d2">한 소장의 조언</h5><ul class="notes">${advice.map(t => `<li>${t}</li>`).join('')}</ul>` : ''}
     </div>
     <div class="row">${closed ? '<button class="big" id="sAgain">처음부터 다시</button>' : '<button class="big ghost" id="sTitle">타이틀로</button><button class="big" id="sNext">다음 밤 준비</button>'}</div>
   </div>`);
-  // 아침 청소로 청결 회복 (다음 밤 시작 값)
+  // 아침 청소·점검으로 일부 회복 (다음 밤 시작 값)
   save.clean = Math.min(100, save.clean + 40);
+  save.security = Math.min(100, save.security + 4);
+  if (closed) clearSave(); else saveGame(save);
   closed ? sfx.bad() : sfx.good();
   s.querySelector('#sNext')?.addEventListener('click', () => { sfx.click(); orderScreen(); });
   s.querySelector('#sTitle')?.addEventListener('click', () => { sfx.click(); titleScreen(); });
-  s.querySelector('#sAgain')?.addEventListener('click', () => { sfx.click(); titleScreen(); });
+  s.querySelector('#sAgain')?.addEventListener('click', () => { sfx.click(); save = newGame(); titleScreen(); });
 }
 
 // ───────────────────────── 메인 루프
@@ -631,13 +744,14 @@ function frame(now) {
     updateStock();
     updateHUD();
     // 진열대가 비었을 때 '매장 나가기' 버튼 깜빡임
-    const empty = PRODUCT_KEYS.some(k => save.shelves[k] === 0 && save.warehouse[k] > 0);
+    const empty = activeKeys(save).some(k => save.shelves[k] === 0 && save.warehouse[k] > 0);
     document.querySelector('[data-act="floor"]').classList.toggle('attn', night.mode === 'backroom' && empty);
   }
   requestAnimationFrame(frame);
 }
 
 initRender();
+save = newGame();
 titleScreen();
 updateHUD();
 requestAnimationFrame(frame);

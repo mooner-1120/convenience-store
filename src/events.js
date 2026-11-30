@@ -1,17 +1,20 @@
-// 손님 요청 5종 + 돌발 상황 3종 + 튜토리얼
-import { PRODUCTS, PRODUCT_KEYS, SPOTS, PRODUCT_SPOT } from './store.js';
-import { CHARACTERS } from './portraits.js';
+// 손님 요청 + 돌발 상황 + 튜토리얼. 1차(첫날 밤)와 2차(이틀째부터) 일정을 만든다
+import { PRODUCTS, PRODUCT_KEYS, SPOTS, PRODUCT_SPOT, activeKeys } from './store.js';
+import { CHARACTERS, randomCustomer } from './portraits.js';
 import { sfx, setMusic, isMusicOn } from './audio.js';
 import { josa } from './game.js';
+import { STORIES, storyScene, advance } from './stories.js';
 
-const SP = key => ({ key, name: CHARACTERS[key].name, spec: CHARACTERS[key].spec || CHARACTERS[key] });
+export const SP = key => ({ key, name: CHARACTERS[key].name, spec: CHARACTERS[key].spec || CHARACTERS[key] });
 const jitter = (a, r) => a + (Math.random() * 2 - 1) * r;
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
-// 매장에 있을 때는 CCTV·기록 확인이 막힌다
-const needCCTV = night => night.mode === 'floor' ? '매장에 나와 있어 CCTV를 볼 수 없어요' : null;
+// 매장에 있거나 정전으로 CCTV가 꺼지면 확인이 막힌다
+export const needCCTV = night => night.mode === 'floor' ? '매장에 나와 있어 CCTV를 볼 수 없어요' : !night.cctvOn() ? '정전으로 CCTV가 꺼져 있어요' : null;
 
 export const EVENTS = {
   buildSchedule(night) {
+    if (night.s.day >= 2) return buildLater(night);
     const first = night.s.day === 1;
     const list = [];
     if (first) list.push({ at: 0, type: 'tutorial' });
@@ -31,18 +34,52 @@ export const EVENTS = {
   },
 
   run(night, ev) {
-    const fn = SCRIPTS[ev.type];
+    const fn = SCRIPTS[ev.type] || STORIES[ev.type];
     if (fn) fn(night, ev).catch(e => console.error(e));
   },
 };
 
-function specialCustomer(night, key, extra = {}) {
+// 2일차부터: 단골 이야기 + 보안 수준에 따라 늘어나는 돌발 상황
+function buildLater(night) {
+  const s = night.s, day = s.day, sec = s.security;
+  const list = [];
+  if (day === 2) list.push({ at: 0, type: 'tutorial2' });
+  // 단골: 이야기가 남은 사람 중 최대 4명
+  const regulars = shuffle(['raincoat', 'student', 'pajama', 'suit', 'doll', 'grandpa'])
+    .map(k => ({ k, scene: storyScene(s, k) })).filter(r => r.scene);
+  // 할아버지는 2일차부터 꼭 등장
+  regulars.sort((a, b) => (b.k === 'grandpa') - (a.k === 'grandpa'));
+  const pick = regulars.slice(0, 4);
+  const slots = shuffle([40, 95, 150, 205, 255, 300]);
+  pick.forEach((r, i) => {
+    const at = jitter(slots[i], 10);
+    if (r.scene === 'raincoatVisit') {
+      list.push({ at: Math.min(at, 120), type: 'raincoatVisit' });
+      list.push({ at: Math.min(at, 120) + 110, type: 'raincoatReturn' });
+    } else list.push({ at, type: r.scene });
+  });
+  // 돌발 상황: 날이 갈수록, 보안이 낮을수록 많아진다 (기획서 4.4: 후반엔 최대 3개 겹침)
+  const pool = ['spill', 'kiosk', 'drunk', 'fridge', 'fakehq'];
+  if (night.rain || Math.random() < 0.4) pool.push('outage');
+  if ((s.story.cat || 0) < 3) pool.push('cat');
+  if (sec < 65 || day >= 4) pool.push('rowdy');
+  const count = Math.min(pool.length, day <= 3 ? 3 : day <= 6 ? 4 : 5);
+  const chosen = shuffle(pool).slice(0, count);
+  chosen.push('unpaid');
+  if (sec < 50) chosen.push('unpaid');
+  if (sec < 35) chosen.push(Math.random() < 0.5 ? 'rowdy' : 'unpaid');
+  const span = 300 / chosen.length;
+  shuffle(chosen).forEach((type, i) => list.push({ at: jitter(25 + span * i + span / 2, span * 0.3), type }));
+  return list.sort((a, b) => a.at - b.at);
+}
+
+export function specialCustomer(night, key, extra = {}) {
   const ch = CHARACTERS[key];
   const c = night.spawn({ look: { spec: ch.spec, sprite: ch.sprite }, name: ch.name, key, desc: extra.desc || ch.name, special: key, speed: extra.speed });
   return c;
 }
 
-async function buyAndLeave(night, c, key, n = 1, free = 0) {
+export async function buyAndLeave(night, c, key, n = 1, free = 0) {
   const got = night.take(key, n);
   if (got > 0) {
     for (let i = 0; i < got; i++) night.sell(c, key, 1, i < free);
@@ -84,7 +121,7 @@ const SCRIPTS = {
       c.carry.push(item);
       night.bubble(c, '♪', 2);
       const ok = await night.queueAndPay(c);
-      if (ok) night.s.flags.raincoatItem = item; // 오늘 밤 기록
+      if (ok) { night.s.flags.raincoatItem = item; night.s.flags.raincoatLast = item; } // 오늘 밤 기록
     }
     await night.leave(c);
   },
@@ -112,7 +149,7 @@ const SCRIPTS = {
         continue;
       }
       if (r === 'pick') {
-        const pick = await night.ask(sp, 'normal', '(어떤 상품을 건넬까?)', PRODUCT_KEYS.map(k => ({ id: k, label: `${PRODUCTS[k].name} (진열 ${night.s.shelves[k]})` })), 18);
+        const pick = await night.ask(sp, 'normal', '(어떤 상품을 건넬까?)', activeKeys(night.s).map(k => ({ id: k, label: `${PRODUCTS[k].name} (진열 ${night.s.shelves[k]})` })), 18);
         if (pick === item) {
           if (night.s.shelves[item] <= 0) {
             await night.say(sp, 'sad', '맞아요, 그거예요. …근데 다 떨어졌네요.');
@@ -121,6 +158,7 @@ const SCRIPTS = {
           }
           await night.say(sp, 'happy', '맞아요, 이거였어요. …밖에서 비 맞으며 기다리는 동생 몫이에요. 고마워요.');
           night.addRep(4, '우비 손님의 부탁을 기억함');
+          advance(night, 'raincoat', 1);
           night.stats.notes.push('우비 손님: 동생 몫까지 같은 걸 사 갔다.');
           await buyAndLeave(night, c, item);
           return;
@@ -159,6 +197,7 @@ const SCRIPTS = {
       await night.say(sp, 'happy', '살았다…! 다음에 친구들이랑 꼭 다시 올게요!');
       night.addRep(5, '대학생을 도와줌');
       night.s.flags.friends = true;
+      advance(night, 'student', 1);
       night.stats.notes.push('대학생: 다음 날 친구들을 데려오겠다고 했다.');
       await buyAndLeave(night, c, 'water');
     } else if (r === 'sell') {
@@ -210,10 +249,12 @@ const SCRIPTS = {
         await night.say(sp, 'happy', `${t.toFixed(1)}도…! 완벽해요. 내일도 올게요. 꼭.`);
         night.addRep(6, '완벽한 37도');
         night.s.flags.regularPajama = true;
+        advance(night, 'pajama', 1);
         night.stats.notes.push(`잠옷 손님: ${t.toFixed(1)}도 삼각김밥에 감동해 단골이 되었다.`);
       } else if (d <= 3) {
         await night.say(sp, 'normal', `${t.toFixed(1)}도… 음, 나쁘지 않네요.`);
         night.addRep(2);
+        advance(night, 'pajama', 1);
       } else {
         await night.say(sp, t > 37 ? 'surprised' : 'sad', t > 37 ? `앗 뜨거! ${t.toFixed(1)}도잖아요!` : `${t.toFixed(1)}도… 차가워요.`);
         night.addRep(-2, '온도 실패');
@@ -254,6 +295,7 @@ const SCRIPTS = {
       await night.walk(c, SPOTS.talk);
       await night.say(sp, 'happy', '(전화를 끊고) …합격했답니다! 정말 고맙습니다. 이건 제 기분이에요.');
       night.addRep(5, '정장 손님의 중요한 전화');
+      advance(night, 'suit', 1);
       night.stats.notes.push('정장 손님: 조용한 가게에서 합격 전화를 받았다.');
       if (!isMusicOn()) { setMusic(true); night.musicOffUntil = 0; }
       await buyAndLeave(night, c, 'coffee', 2);
@@ -291,11 +333,13 @@ const SCRIPTS = {
     if (r === 'both') {
       await night.say(sp, 'happy', stock >= 2 ? '들었지? 우리 둘 다 좋은 밤이래!' : '…어, 한 캔밖에 없네. 나눠 마시자.');
       night.addRep(stock >= 2 ? 4 : 2, '인형 손님 응대');
+      advance(night, 'doll', 1);
       night.stats.notes.push('인형 손님: 토끼 인형과 함께 커피를 샀다.');
       await buyAndLeave(night, c, 'coffee', 2);
     } else if (r === 'free') {
       await night.say(sp, 'happy', '토끼가 고맙대요! 나중에 꼭 다시 올게요.');
       night.addRep(6, '인형 손님 감동');
+      advance(night, 'doll', 1);
       night.stats.notes.push('인형 손님: 토끼 몫 커피를 서비스로 받았다.');
       await buyAndLeave(night, c, 'coffee', 2, 1);
     } else {
@@ -363,9 +407,11 @@ const SCRIPTS = {
   async unpaid(night) {
     const c = night.spawn();
     const sp = c.speaker;
-    const truth = Math.random() < 0.62 ? 'mistake' : 'thief';
+    // 보안이 낮을수록 고의일 확률이 높다. 도난 감지기는 도둑을 줄인다
+    const thiefP = Math.max(0.12, Math.min(0.7, 0.3 + (70 - night.s.security) / 120 - (night.has('sensor') ? 0.12 : 0)));
+    const truth = Math.random() < thiefP ? 'thief' : 'mistake';
     await night.walk(c, SPOTS.door);
-    const pool = ['dosirak', 'coffee', 'cable', 'onigiri', 'ramen'].filter(k => night.s.shelves[k] > 0);
+    const pool = ['dosirak', 'coffee', 'cable', 'onigiri', 'ramen', 'umbrella'].filter(k => activeKeys(night.s).includes(k) && night.s.shelves[k] > 0);
     if (!pool.length) { await night.leave(c); return; }
     const item = pool[Math.floor(Math.random() * Math.min(3, pool.length))];
     await night.walk(c, PRODUCT_SPOT[item][0]);
@@ -383,23 +429,29 @@ const SCRIPTS = {
     }
     await night.walk(c, [9, 9]);
     const price = PRODUCTS[item].price;
-    if (!night.canSee(c)) {
+    const sensor = night.has('sensor');
+    if (!night.canSee(c) && !sensor) {
       await night.leave(c);
       night.stats.missed++;
       night.stats.stolen += price;
+      night.addSec(-3);
       night.stats.notes.push(`보지 못한 사이 ${PRODUCTS[item].name} 1개가 계산되지 않고 나갔다.`);
       return;
     }
+    if (sensor) { sfx.siren(); night.alert('sensor-' + c.id, '도난 감지기 경보!', '!', { tile: [9, 10] }); }
     c.frozen = true;
     night.bubble(c, '?', 30);
     let info = false;
     while (true) {
-      const r = await night.ask(sp, truth === 'thief' ? 'normal' : 'normal', `(${josa(c.desc, '이/가')} ${josa(PRODUCTS[item].name, '을/를')} 든 채 계산대를 지나 출입문 쪽으로 간다…)`, [
+      const r = await night.ask(sp, 'normal', sensor
+        ? `(삐삐삐! 도난 감지기가 울린다. ${josa(c.desc, '이/가')} ${josa(PRODUCTS[item].name, '을/를')} 든 채 출입문 앞에 멈춰 섰다…)`
+        : `(${josa(c.desc, '이/가')} ${josa(PRODUCTS[item].name, '을/를')} 든 채 계산대를 지나 출입문 쪽으로 간다…)`, [
         ...(info ? [] : [{ id: 'check', label: 'CCTV를 돌려 본다', kind: 'check', need: needCCTV }]),
         { id: 'announce', label: '"혹시 계산을 잊으셨나요?" 안내 방송', kind: 'yes' },
         { id: 'report', label: '도난으로 신고한다', kind: 'report' },
         { id: 'ignore', label: '그냥 둔다', kind: 'no' },
-      ], 15, { title: '미결제 의심' });
+      ], sensor ? 18 : 15, { title: sensor ? '도난 감지기 경보' : '미결제 의심' });
+      night.clearAlert('sensor-' + c.id);
       if (r === 'check') {
         info = true;
         await night.wait(1.5);
@@ -415,7 +467,7 @@ const SCRIPTS = {
           await night.say(sp, 'surprised', '앗! 죄송해요, 통화하느라 깜빡했어요!');
           night.addRep(2, '정중한 안내');
           await night.queueAndPay(c);
-        } else if (Math.random() < 0.55) {
+        } else if (Math.random() < (sensor ? 0.8 : 0.55)) {
           await night.say(sp, 'sad', '…아, 네. 계산할게요.');
           await night.queueAndPay(c);
         } else {
@@ -423,16 +475,28 @@ const SCRIPTS = {
           c.speed = 5;
           night.toast('손님이 그대로 뛰어나갔습니다…', 'bad');
           night.stats.stolen += price;
+          night.addSec(-2);
         }
       } else if (r === 'report') {
         sfx.siren();
         if (truth === 'thief') {
           await night.say(sp, 'angry', '…쳇.');
-          night.toast('경찰이 도착해 상품을 회수했습니다.', 'good');
-          night.s.shelves[item] = Math.min(PRODUCTS[item].cap, night.s.shelves[item] + 1);
-          c.carry = [];
-          night.addRep(1);
-          night.stats.notes.push('도난을 신고해 상품을 되찾았다.');
+          c.frozen = true;
+          const ok = await night.police(sensor ? 0.8 : 0.55);
+          c.frozen = false;
+          if (ok) {
+            night.toast('경찰이 도착해 상품을 회수했습니다.', 'good');
+            night.s.shelves[item] = Math.min(PRODUCTS[item].cap, night.s.shelves[item] + 1);
+            c.carry = [];
+            night.addRep(1);
+            night.addSec(3, '도난 대응');
+            night.stats.notes.push('도난을 신고해 상품을 되찾았다.');
+          } else {
+            night.toast('경찰이 도착하기 전에 달아났습니다…', 'bad');
+            c.speed = 5;
+            night.stats.stolen += price;
+            if (!night.has('alarm')) night.stats.notes.push('전화 신고가 늦어 도둑을 놓쳤다. (비상벨이 있었다면…)');
+          }
         } else {
           await night.say(sp, 'angry', '네? 저 지금 계산하려던 건데요?! 도둑 취급이라니…');
           night.addRep(-12, '억울한 의심');
@@ -442,6 +506,7 @@ const SCRIPTS = {
       } else {
         if (r === 'timeout') night.toast('손님이 그대로 나갔습니다.');
         night.stats.stolen += price;
+        night.addSec(-3);
       }
       await night.leave(c);
       return;
@@ -477,4 +542,326 @@ const SCRIPTS = {
       night.toast(`${waiting.length}명 원격 결제 완료. 계산대는 아직 고장 상태예요.`);
     }
   },
+
+  // ───────── 2차: 둘째 날 안내
+  async tutorial2(night) {
+    night.holdTime = true;
+    const hq = SP('hq');
+    const lines = [
+      ['happy', '둘째 날이네요! 오늘부터는 위쪽 [보안] 막대도 챙겨 주세요.'],
+      ['normal', '보안이 낮으면 도난과 소란이 늘어요. 매장 아래쪽 출입문을 직접 점검하거나, 영업 준비 화면의 [장비] 탭에서 장비를 사면 올라가요.'],
+      ['sad', '정전, 취객, 본사 사칭… 별일이 다 생길 거예요. 직접 맞서지 말고 스피커·출입문 잠금·신고를 쓰세요.'],
+      ['smug', '그리고 단골손님들 이야기가 이어질 거예요. 지난밤 일을 기억해 두면 좋은 일이 있을지도? 진행은 아침마다 자동 저장돼요.'],
+    ];
+    for (let i = 0; i < lines.length; i++) {
+      const r = await night.prompt({ speaker: hq, expr: lines[i][0], text: lines[i][1], kind: 'say', choices: [{ id: 'next', label: '▶ 다음' }, ...(i === 0 ? [{ id: 'skip', label: '설명 건너뛰기' }] : [])] });
+      if (r === 'skip' || r === 'timeout') break;
+    }
+    night.holdTime = false;
+  },
+
+  // ───────── 2차 돌발: 취객이 잠듦
+  async drunk(night) {
+    const ch = CHARACTERS.drunk;
+    const c = night.spawn({ look: { spec: ch.spec, sprite: ch.sprite }, name: ch.name, key: 'drunk', desc: '술 취한 손님', special: 'drunk', speed: 1.6 });
+    const sp = c.speaker;
+    const truth = Math.random() < 0.6 ? 'dozing' : 'unresponsive';
+    await night.walk(c, SPOTS.door);
+    await night.walk(c, [7, 10]);
+    c.lying = true;
+    night.bubble(c, 'z', 999);
+    await waitUntilSeen(night, c, 40);
+    night.alert('drunk', '손님이 창가에 쓰러져 있어요', '!', { tile: [7, 10] });
+    let tried = false, info = false;
+    while (true) {
+      const r = await night.ask(sp, 'sleepy', '(창가에 기대 쓰러진 손님이 꼼짝하지 않는다. 술 냄새가 난다…)', [
+        ...(tried ? [] : [{ id: 'wake', label: '스피커로 말을 걸어 깨운다', kind: 'yes' }]),
+        ...(info ? [] : [{ id: 'check', label: 'CCTV로 숨을 쉬는지 확인한다', kind: 'check', need: needCCTV }]),
+        { id: 'call', label: '119에 신고한다', kind: 'report' },
+        { id: 'ignore', label: '자게 둔다', kind: 'no' },
+      ], 20, { title: '쓰러진 손님' });
+      if (r === 'check') {
+        info = true;
+        await night.wait(1.5);
+        await night.say({ ...sp, name: 'CCTV 확인' }, 'sleepy', truth === 'dozing' ? '가슴이 규칙적으로 오르내린다. 코를 고는 것 같다.' : '숨이 얕고 불규칙하다. 얼굴이 창백하다…', 8);
+        continue;
+      }
+      if (r === 'wake') {
+        tried = true;
+        await night.wait(1.5);
+        if (truth === 'dozing') {
+          c.lying = false; c.bubble = null;
+          night.clearAlert('drunk');
+          await night.say(sp, 'sleepy', '으, 으응…? 아, 편의점이구나. 죄송합니다… 물 하나만 살게요.');
+          night.addRep(2, '취객을 무사히 깨움');
+          await buyAndLeave(night, c, 'water');
+          return;
+        }
+        await night.say({ ...sp, name: '스피커' }, 'sleepy', '(…아무 반응이 없다.)', 5);
+        continue;
+      }
+      night.clearAlert('drunk');
+      if (r === 'call') {
+        sfx.siren();
+        await night.wait(night.has('alarm') ? 3 : 7);
+        if (truth === 'unresponsive') {
+          night.toast('구급대원이 손님을 병원으로 옮겼습니다.', 'good');
+          night.addRep(5, '위급한 손님을 도움');
+          night.stats.notes.push('쓰러진 손님을 119에 신고해 병원으로 옮겼다.');
+        } else {
+          night.toast('구급대원이 깨우자 손님이 멋쩍게 일어났습니다.');
+          night.addRep(tried ? 1 : 0);
+        }
+      } else if (truth === 'unresponsive') {
+        night.addRep(-8, '쓰러진 손님 방치');
+        night.addSec(-4);
+        night.stats.notes.push('쓰러진 손님을 방치했다. 다른 손님이 대신 119를 불렀다.');
+        await night.wait(15);
+      } else {
+        night.addRep(-1);
+        await night.wait(20);
+      }
+      c.lying = false; c.bubble = null;
+      await night.leave(c);
+      return;
+    }
+  },
+
+  // ───────── 2차 돌발: 정전
+  async outage(night) {
+    night.outage = true;
+    sfx.error();
+    setMusic(false);
+    const ups = night.has('ups');
+    night.alert('outage', '정전! 매장 전기가 나갔어요', '!');
+    if (ups) night.toast('보조 전원으로 전환! CCTV와 냉장고는 유지돼요.', 'good');
+    const sp = SP('power');
+    const r = await night.ask(sp, 'error', ups
+      ? '주 전원 차단. 보조 전원으로 CCTV·냉장고를 유지하고 있습니다. 무인 계산대는 정지했습니다.'
+      : '주 전원 차단. CCTV·냉장고·계산대가 모두 꺼졌습니다. 뒷방 배전반의 차단기를 확인하세요.', [
+      { id: 'breaker', label: '뒷방 차단기를 올린다 (약 6초)', kind: 'yes', need: n => n.mode === 'floor' ? '차단기는 뒷방에 있어요. 먼저 돌아가세요' : null },
+      { id: 'wait', label: '전력 회사 복구를 기다린다', kind: 'no' },
+    ], 25, { title: '정전' });
+    if (r === 'breaker') {
+      night.toast('손전등을 켜고 배전반을 여는 중…');
+      await night.wait(6);
+    } else {
+      await night.wait(18 + Math.random() * 14);
+    }
+    night.outage = false;
+    night.clearAlert('outage');
+    setMusic(true);
+    sfx.good();
+    night.toast(r === 'breaker' ? '차단기를 올려 전기가 돌아왔어요!' : '전기가 복구됐어요.', 'good');
+    if (!ups && r !== 'breaker') night.addSec(-3, '정전 중 감시 공백');
+    if (!ups) night.stats.notes.push('정전으로 한동안 CCTV가 꺼졌다. (보조 전원이 있었다면…)');
+  },
+
+  // ───────── 2차 돌발: 냉장고 문 열림
+  async fridge(night) {
+    const c = night.spawn();
+    await night.walk(c, SPOTS.door);
+    await night.walk(c, PRODUCT_SPOT.water[0]);
+    await night.wait(1.2);
+    const k = night.s.shelves.water > 0 ? 'water' : night.s.shelves.coffee > 0 ? 'coffee' : null;
+    if (k) { night.take(k); c.carry.push(k); }
+    night.fridgeOpen = true;
+    night.fridgeAcc = 0;
+    watchPlace(night, [3, 1], () => night.fridgeOpen, () => night.alert('fridge', '냉장고 문이 열려 있어요', '!', { tile: [3, 1] }));
+    if (c.carry.length) await night.queueAndPay(c);
+    await night.leave(c);
+  },
+
+  // ───────── 2차 돌발: 길 잃은 동물
+  async cat(night) {
+    if (night.mascot) return;
+    const cat = { x: 9, y: 12, path: [], speed: 2.4, dir: 'up', walk: 0, sleeping: false };
+    night.cat = cat;
+    const walkCat = t => night.walk(cat, t);
+    sfx.chime();
+    await walkCat([9, 10]);
+    await walkCat([4, 6]);
+    await waitUntilSeen(night, cat, 30);
+    const sp = SP('cat');
+    const r = await night.ask(sp, 'normal', '(치즈색 고양이 한 마리가 식품 매대 앞을 어슬렁거린다. "냐아~")', [
+      { id: 'lure', label: '삼각김밥 하나로 밖으로 유인한다', kind: 'yes', need: n => n.s.shelves.onigiri <= 0 ? '진열된 삼각김밥이 없어요' : null },
+      { id: 'shelter', label: '동물보호센터에 연락한다', kind: 'alt' },
+      { id: 'shoo', label: '스피커로 큰 소리를 내 쫓는다', kind: 'no' },
+    ], 18, { title: '길 잃은 동물' });
+    if (r === 'lure') {
+      night.take('onigiri');
+      night.stats.spoiled += PRODUCTS.onigiri.cost;
+      await night.say(sp, 'happy', '(냠냠… 고양이가 꼬리를 세우고 문 쪽으로 따라 나간다)', 5);
+      night.s.story.cat = (night.s.story.cat || 0) + 1;
+      night.addRep(2, '고양이를 다정하게 내보냄');
+      const n = night.s.story.cat;
+      night.stats.notes.push(n >= 3 ? '치즈 고양이: 세 번째 밤, 가게 앞에 눌러앉기로 한 모양이다. (가게 고양이가 되었다)' : `치즈 고양이: 삼각김밥을 얻어먹고 나갔다. (${n}번째 방문)`);
+    } else if (r === 'shelter') {
+      night.toast('보호센터에 연락했어요. 직원이 오기까지 고양이가 매대 옆에서 잠들었어요.');
+      cat.sleeping = true;
+      await night.wait(14);
+      cat.sleeping = false;
+      night.addRep(1);
+      night.toast('보호센터 직원이 고양이를 데려갔어요.', 'good');
+      night.cat = null;
+      return;
+    } else {
+      // 놀란 고양이가 매대를 엎는다
+      sfx.slip();
+      const lost = Math.min(2, night.s.shelves.onigiri);
+      night.s.shelves.onigiri -= lost;
+      night.stats.spoiled += lost * PRODUCTS.onigiri.cost;
+      night.addClean(-6);
+      night.addRep(r === 'timeout' ? -2 : -1, r === 'timeout' ? '고양이가 매대를 어지럽힘' : '놀란 고양이가 상품을 떨어뜨림');
+      cat.speed = 5;
+    }
+    await walkCat([9, 10]);
+    await walkCat([9, 12]);
+    night.cat = null;
+  },
+
+  // ───────── 2차 돌발: 자칭 본사 직원
+  async fakehq(night) {
+    const c = specialCustomer(night, 'fakehq', { desc: '본사 조끼를 입은 남자' });
+    const sp = c.speaker;
+    const truth = Math.random() < 0.7 ? 'fake' : 'real';
+    await night.walk(c, SPOTS.talk);
+    let checked = false;
+    while (true) {
+      const r = await night.ask(sp, 'smug', '본사 점검팀입니다. 재고 점검을 해야 하니 창고 문 좀 열어 주세요. 금방 끝나요.', [
+        ...(checked ? [] : [{ id: 'check', label: '본사 한 소장에게 확인 전화', kind: 'check' }]),
+        { id: 'open', label: '창고 문을 열어 준다', kind: 'yes' },
+        { id: 'refuse', label: '"확인 전에는 열 수 없어요"', kind: 'no' },
+        { id: 'report', label: '사칭으로 신고한다', kind: 'report' },
+      ], 22, { title: '창고 점검 요청' });
+      if (r === 'check') {
+        checked = true;
+        await night.wait(2);
+        await night.say(SP('hq'), truth === 'fake' ? 'surprised' : 'normal', truth === 'fake'
+          ? '점검이요? 오늘 그런 일정 없어요! 절대 열지 마세요. 요즘 본사 사칭이 돌아요.'
+          : '아, 오늘 불시 점검 맞아요. 사번 HQ-0412면 열어 주셔도 돼요.', 8);
+        continue;
+      }
+      if (r === 'open') {
+        if (truth === 'fake') {
+          let lostValue = 0;
+          for (const k of PRODUCT_KEYS) {
+            const n = Math.floor((night.s.warehouse[k] || 0) * 0.4);
+            night.s.warehouse[k] -= n; lostValue += n * PRODUCTS[k].cost;
+          }
+          night.stats.stolen += lostValue;
+          await night.say(sp, 'smug', '(상자 몇 개를 들고 나가며) 네~ 점검 끝났습니다. 수고하세요.');
+          night.addSec(-15, '창고 털림');
+          night.toast('본사에 확인해 보니 그런 직원은 없었어요…', 'bad');
+          night.stats.notes.push(`자칭 본사 직원에게 창고를 열어 줬다가 재고를 잃었다. (${lostValue.toLocaleString('ko-KR')}원어치)`);
+          c.speed = 4.5;
+        } else {
+          await night.say(sp, 'happy', '협조 감사합니다. 점검 결과 보안 상태 양호합니다.');
+          night.addSec(6, '본사 점검 완료');
+        }
+      } else if (r === 'report') {
+        sfx.siren();
+        if (truth === 'fake') {
+          c.frozen = true;
+          const ok = await night.police(0.5);
+          c.frozen = false;
+          if (ok) { night.toast('본사 사칭범이 붙잡혔습니다!', 'good'); night.addSec(6, '사칭범 검거'); night.addRep(3); night.stats.notes.push('본사 직원을 사칭한 남자를 신고해 붙잡았다.'); }
+          else { night.toast('신고하는 사이 남자가 달아났습니다.'); night.addSec(2); c.speed = 4.5; }
+        } else {
+          await night.say(sp, 'angry', '아니, 진짜 본사 직원이라고요! …본사에 보고하겠습니다.');
+          night.addRep(-6, '진짜 본사 직원을 신고함');
+        }
+      } else if (r === 'refuse') {
+        if (truth === 'fake') { await night.say(sp, 'angry', '…쳇, 다음에 오죠.'); night.addSec(3, '사칭에 넘어가지 않음'); }
+        else { await night.say(sp, 'normal', '규정은 규정이죠. 확인되면 다시 오겠습니다.'); }
+      } else {
+        await night.say(sp, 'angry', '바쁘신가 보네요. 다음에 오죠.');
+      }
+      await night.leave(c);
+      return;
+    }
+  },
+
+  // ───────── 2차 돌발: 소란·위협 행동 (직접 맞서지 않는다)
+  async rowdy(night) {
+    const c = specialCustomer(night, 'rowdy', { desc: '소란 피우는 손님', speed: 3.6 });
+    const sp = c.speaker;
+    await night.walk(c, SPOTS.door);
+    await night.walk(c, [15, 7]);
+    c.rowdy = true;
+    sfx.error();
+    night.bubble(c, '!', 999);
+    night.alert('rowdy', '손님이 소란을 피우고 있어요', '!', { tile: [15, 7] });
+    // 소란이 이어지는 동안 피해가 쌓인다
+    (async () => {
+      let n = 0;
+      while (c.rowdy && !night.ended) {
+        await night.wait(4);
+        if (!c.rowdy) break;
+        n++;
+        night.addRep(-0.8);
+        const other = night.customers.find(x => !x.special && !x.gone && !x.inQueue);
+        if (other && !night.doorLocked) night.bubble(other, '!', 2);
+        if (n === 4 && !night.kiosk.broken) { night.kiosk.broken = true; night.alert('kiosk', '소란 중 계산대가 망가졌어요!', '!', { tile: [16, 4] }); sfx.error(); }
+      }
+    })();
+    let calmTried = false;
+    while (true) {
+      const r = await night.ask(sp, 'angry', '아 이거 왜 안 돼?! (계산대를 쾅쾅 치며 고함을 지른다) 사람 없어?! 나와 봐!', [
+        ...(calmTried ? [] : [{ id: 'calm', label: '스피커로 차분하게 진정시킨다', kind: 'yes' }]),
+        ...(night.doorLocked ? [] : [{ id: 'lock', label: '출입문을 잠가 새 손님을 막는다', kind: 'alt' }]),
+        { id: 'report', label: '경비·경찰을 부른다', kind: 'report' },
+        { id: 'ignore', label: '그냥 지켜본다', kind: 'no' },
+      ], 18, { title: '소란' });
+      if (r === 'calm') {
+        calmTried = true;
+        await night.wait(1.5);
+        if (Math.random() < 0.45) {
+          c.rowdy = false; c.bubble = null;
+          await night.say(sp, 'sad', '…죄송합니다. 술이 좀 과했네요. 가 볼게요.');
+          night.addRep(2, '소란을 말로 진정시킴');
+          break;
+        }
+        await night.say(sp, 'angry', '스피커 말고 사람이 나오라고!', 4);
+        continue;
+      }
+      if (r === 'lock') {
+        night.doorLocked = true;
+        night.toast('출입문을 잠갔어요. 새 손님이 들어오지 못해요. (스피커 메뉴에서 해제)');
+        continue;
+      }
+      if (r === 'report') {
+        sfx.siren();
+        const ok = await night.police(0.7);
+        c.rowdy = false; c.bubble = null;
+        if (ok) { night.toast('경찰이 도착해 손님을 데리고 나갔습니다.', 'good'); night.addSec(4, '소란 대응'); night.addRep(1); }
+        else { night.toast('경찰이 오기 전에 손님이 소리를 지르며 나갔습니다.'); night.addRep(-2); }
+        break;
+      }
+      // 지켜보기 / 시간 초과
+      await night.wait(8);
+      c.rowdy = false; c.bubble = null;
+      night.addRep(-4, '소란 방치');
+      night.addSec(-6, '소란 방치');
+      night.stats.notes.push('소란을 피우는 손님을 방치해 다른 손님들이 떠났다.');
+      break;
+    }
+    night.clearAlert('rowdy');
+    if (night.doorLocked) night.toast('소란이 끝났어요. 출입문 잠금을 잊지 말고 풀어 주세요.');
+    await night.leave(c);
+  },
 };
+
+// CCTV나 손전등 시야에 들어올 때까지 기다린다 (최대 sec초)
+async function waitUntilSeen(night, ent, sec) {
+  for (let i = 0; i < sec && !night.canSee(ent); i++) await night.wait(1);
+}
+
+// 자리(tile)를 본 순간 알림을 띄운다 (뒷방 CCTV 또는 매장 시야)
+function watchPlace(night, tile, stillActive, onSeen) {
+  const id = setInterval(() => {
+    if (night.ended || !stillActive()) return clearInterval(id);
+    const seen = night.mode === 'backroom' ? night.cctvOn() : Math.hypot(night.manager.x - tile[0], night.manager.y - tile[1]) < night.visionRadius();
+    if (seen) { onSeen(); clearInterval(id); }
+  }, 300);
+}

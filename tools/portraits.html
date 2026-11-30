@@ -1,11 +1,16 @@
 <!doctype html><meta charset="utf-8"><body style="background:#222;margin:0">
 <div id="o" style="display:flex;flex-wrap:wrap;gap:8px;padding:8px"></div>
 <script type="module">
+// 초상화 점검: ?only=grandpa,cat&e=normal,happy  /  ?r=1 무작위 손님
 import { CHARACTERS, portraitCanvas, randomCustomer } from '../src/portraits.js';
-const o=document.getElementById('o');
-const exprs=new URLSearchParams(location.search).get('e')?.split(',')||['normal'];
-for (const [k,c] of Object.entries(CHARACTERS)) for (const e of exprs) { const cv=portraitCanvas(k,c.spec||c,e,4); cv.style.imageRendering='pixelated'; o.appendChild(cv); }
-let s=1; const rng=()=>{s=(s*16807)%2147483647;return s/2147483647};
-if(new URLSearchParams(location.search).get('r')) for(let i=0;i<8;i++){const r=randomCustomer(rng);const cv=portraitCanvas('r'+i,r.spec,'normal',4);o.appendChild(cv);}
-window.done=true;
+const q = new URLSearchParams(location.search);
+const o = document.getElementById('o');
+const exprs = q.get('e')?.split(',') || ['normal'];
+const only = q.get('only')?.split(',');
+for (const [k, c] of Object.entries(CHARACTERS)) {
+  if (only && !only.includes(k)) continue;
+  for (const e of exprs) { const cv = portraitCanvas(k, c.spec || c, e, 4); o.appendChild(cv); }
+}
+let s = 1; const rng = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
+if (q.get('r')) for (let i = 0; i < 8; i++) { const r = randomCustomer(rng); o.appendChild(portraitCanvas('r' + i, r.spec, 'normal', 4)); }
 </script>
