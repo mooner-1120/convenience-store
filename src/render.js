@@ -16,16 +16,43 @@ export function initRender() {
   noiseCanvas.width = 2 * T; noiseCanvas.height = 4 * T;
 }
 
-export function renderTitleBg(g, t) {
+// 타이틀·결말 배경. dawn=1이면 비 그친 아침
+export function renderTitleBg(g, t, dawn = 0) {
   g.drawImage(staticCanvas, 0, 0);
-  drawOutside(g, t, true);
+  drawOutside(g, t, dawn ? 0 : 1, dawn, false, (Math.sin(t * 0.7) + 1) / 2 > 0.8 ? 1 : 0);
   renderStock(g, { onigiri: 6, dosirak: 4, ramen: 8, water: 7, coffee: 8, cable: 3 }, false);
+  if (dawn) {
+    const grd = g.createLinearGradient(0, VIEW_H, 0, 0);
+    grd.addColorStop(0, 'rgba(255,190,130,0.35)');
+    grd.addColorStop(1, 'rgba(255,220,180,0.05)');
+    g.fillStyle = grd; g.fillRect(0, 0, VIEW_W, VIEW_H);
+  }
 }
 
 export function render(g, night, t, hover) {
   g.imageSmoothingEnabled = false;
   g.drawImage(staticCanvas, 0, 0);
-  drawOutside(g, t, night.rain);
+  // 자동문: 문 근처에 누군가 있으면 열린다
+  const near = night.customers.some(c => c.y >= 9.4 && c.x >= 8.2 && c.x <= 10.8) || (night.mode === 'floor' && night.manager.y >= 9.4 && night.manager.x >= 8.2 && night.manager.x <= 10.8);
+  const target = near && !night.doorLocked ? 1 : 0;
+  const before = night.doorOpen || 0;
+  night.doorOpen = before + (target - before) * 0.2;
+  if (before < 0.1 && night.doorOpen >= 0.1) night.onDoor && night.onDoor();
+  const dawn = Math.max(0, Math.min(1, (night.time - 300) / 60));
+  drawOutside(g, t, night.weather.rain, dawn, night.weatherKey === 'cold', night.doorOpen);
+  // 젖은 발자국
+  for (const d of night.decals) {
+    const a = 1 - d.t / d.life;
+    g.fillStyle = `rgba(60,90,150,${0.45 * a})`;
+    const x = Math.round(d.x * T + 5), y = Math.round(d.y * T + 11);
+    g.fillRect(x, y, 2, 3); g.fillRect(x + 4, y + 1, 2, 3);
+  }
+  // 온수기 김
+  for (let i = 0; i < 3; i++) {
+    const k = ((t * 0.6 + i / 3) % 1);
+    g.fillStyle = `rgba(255,255,255,${0.35 * (1 - k)})`;
+    g.fillRect(Math.round(11 * T + 24 + Math.sin(k * 6 + i) * 2), Math.round(T - 12 - k * 10), 2, 2);
+  }
   renderStock(g, { ...night.s.shelves, __noUmbrella: !night.s.equip.shelf }, true);
   drawEquipment(g, night, t);
   if (night.fridgeOpen) drawFridgeOpen(g, t);
@@ -75,10 +102,28 @@ export function render(g, night, t, hover) {
     }
   }
 
-  // 정전: 매장이 어두워진다
+  // 떠오르는 매출 숫자
+  for (const f of night.floaters) {
+    const a = Math.min(1, 2 - f.t * 1.4);
+    const x = Math.round(f.x * T - f.text.length * 2), y = Math.round(f.y * T - f.t * 14);
+    g.globalAlpha = Math.max(0, a);
+    drawText(g, x + 1, y + 1, f.text, '#120c1c');
+    drawText(g, x, y, f.text, f.color);
+    g.globalAlpha = 1;
+  }
+  // 정전: 매장이 어두워진다 (보조 전원이면 형광등이 가끔 깜빡인다)
   if (night.outage) {
-    g.fillStyle = night.has('ups') ? 'rgba(6,8,24,0.45)' : 'rgba(6,8,24,0.62)';
+    const flick = night.has('ups') && Math.sin(t * 37) > 0.93 ? 0.2 : 0;
+    g.fillStyle = night.has('ups') ? `rgba(6,8,24,${0.45 + flick})` : 'rgba(6,8,24,0.62)';
     g.fillRect(0, 0, VIEW_W, VIEW_H);
+  }
+  // 새벽빛: 05시부터 창가부터 따뜻하게 물든다
+  const dawnK = Math.max(0, Math.min(1, (night.time - 300) / 60));
+  if (dawnK > 0) {
+    const grd = g.createLinearGradient(0, VIEW_H, 0, VIEW_H - 90);
+    grd.addColorStop(0, `rgba(255,190,130,${0.22 * dawnK})`);
+    grd.addColorStop(1, 'rgba(255,190,130,0)');
+    g.fillStyle = grd; g.fillRect(0, VIEW_H - 90, VIEW_W, 90);
   }
   // 매장 시야 안개
   if (night.mode === 'floor') drawFog(g, night);
@@ -106,6 +151,11 @@ export function render(g, night, t, hover) {
   if (night.mode === 'backroom') {
     if (!night.cctvOn()) drawNoSignal(g, night, t);
     else drawCCTV(g, night, t);
+  }
+  // 번개 섬광
+  if (night.flash > 0) {
+    g.fillStyle = `rgba(230,240,255,${0.55 * night.flash * night.flash})`;
+    g.fillRect(0, 0, VIEW_W, VIEW_H);
   }
 }
 

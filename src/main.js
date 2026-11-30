@@ -3,6 +3,7 @@ import { initRender, render, renderTitleBg, hitTest } from './render.js';
 import { PRODUCTS, PRODUCT_KEYS, SHELVES, T, VIEW_W, VIEW_H, itemIcon, activeKeys } from './store.js';
 import { EQUIP, EQUIP_KEYS } from './equipment.js';
 import { saveGame, loadGame, clearSave } from './save.js';
+import { CAMPAIGN_DAYS, MONEY_GOAL, WEATHER, DAY_MOD, weekday, weatherKey, phaseOf, endingOf, makeForecast, PHASES } from './campaign.js';
 import { CHARACTERS, portraitCanvas } from './portraits.js';
 import { initAudio, sfx, setMusic, isMusicOn, setMuted, isMuted } from './audio.js';
 import { BAYER4 } from './palette.js';
@@ -293,7 +294,7 @@ function updateStock() {
 
 // ───────────────────────── HUD
 function updateHUD() {
-  $('#hudDay').textContent = `${save.day}일차`;
+  $('#hudDay').textContent = night ? `${save.day}일차 ${night.dayName} · ${night.weather.name}` : `${save.day}일차`;
   $('#hudClock').textContent = night ? night.clock() : '00:00';
   $('#hudMoney').textContent = won(save.money);
   $('#hudRep').textContent = Math.round(save.rep);
@@ -476,7 +477,7 @@ function titleScreen() {
     </div>
     <div class="title-cast"></div>
     <div class="title-menu">
-      ${saved ? `<button class="big" id="btnContinue">이어하기 · ${saved.day + 1}일차 밤 준비<small class="tsub">자금 ${won(saved.money)} · 평판 ${Math.round(saved.rep)}</small></button>` : ''}
+      ${saved ? `<button class="big" id="btnContinue">이어하기 · ${saved.day + 1}일차${saved.endless ? ' (무한)' : ` / ${CAMPAIGN_DAYS}`} 밤 준비<small class="tsub">자금 ${won(saved.money)} · 평판 ${Math.round(saved.rep)}</small></button>` : ''}
       <button class="big ${saved ? 'ghost' : ''}" id="btnStart">${saved ? '새로 시작' : '영업 시작하기'}</button>
     </div>
     <div class="title-foot">폰트: Galmuri (OFL) · 그래픽·사운드: 코드로 직접 생성 · 진행은 아침마다 자동 저장</div>
@@ -517,6 +518,7 @@ function migrate(data) {
   s.warehouse = { ...base.warehouse, ...Object.fromEntries(PRODUCT_KEYS.map(k => [k, 0])), ...(data.warehouse || {}) };
   s.shelves = { ...Object.fromEntries(PRODUCT_KEYS.map(k => [k, 0])), ...(data.shelves || {}) };
   if (typeof s.security !== 'number') s.security = 70;
+  if (!Array.isArray(s.forecast)) s.forecast = makeForecast();
   return s;
 }
 
@@ -542,10 +544,13 @@ function orderScreen(tab = 'order') {
       <td class="r"><span class="qty"><button data-d="-2">−</button><b></b><button data-d="2">+</button></span></td><td class="r sum"></td></tr>`).join('')}
     </table>
     <div class="tip">
-      <b>날씨</b> · 오늘 밤은 ${nextDay % 2 === 0 ? '<b>비 소식</b>이 있어요. 우산이 잘 팔리고 정전이 잦아요.' : '맑아요.'}<br>
+      <b>예보</b> · ${WEATHER[weatherKey(save, nextDay)].note}${DAY_MOD[weekday(nextDay)].note ? ` · <b>${weekday(nextDay)}요일</b>: ${DAY_MOD[weekday(nextDay)].note}` : ''}<br>
       <b>주의</b> · 삼각김밥·도시락은 아침에 남으면 전부 폐기됩니다. 너무 적게 시키면 품절로 평판이 내려가요.
       ${save.flags.friends ? '<br><b>소식</b> · 단골이 친구들을 데려온대요! (손님 증가)' : ''}
     </div>`;
+  } else if (tab === 'equip' && nextDay < 4 && !save.endless) {
+    body = `<div class="tip locked"><b>잠김</b> · 본사가 4일차부터 보안 장비 구매를 허가합니다. 지금은 진열과 발주에 익숙해지세요.<br>
+      대신 매장 아래쪽 <b>출입문</b>을 직접 점검하면 보안을 조금 올릴 수 있어요.</div>`;
   } else if (tab === 'equip') {
     body = `<div class="sub">보안 <b class="${save.security < 50 ? 'neg' : 'pos'}">${Math.round(save.security)}</b> / 100 — 보안이 낮으면 도난과 소란이 자주 생깁니다.</div>
     <div class="equip-grid">${EQUIP_KEYS.map(k => {
@@ -567,7 +572,8 @@ function orderScreen(tab = 'order') {
     }).join('')}</div>`;
   }
   const s = showScreen(`<div class="panel">
-    <h2>${nextDay}일차 · 영업 준비</h2>
+    <h2>${nextDay}일차 (${weekday(nextDay)}) · 영업 준비</h2>
+    ${campaignStrip(nextDay)}
     <div class="sub">자금 <b>${won(save.money)}</b> · 평판 <b>${Math.round(save.rep)}</b> · 청결 <b>${Math.round(save.clean)}</b> · 보안 <b>${Math.round(save.security)}</b></div>
     ${tabs}${body}
     ${tab === 'order' ? '<div class="row"><span>발주 금액 <b id="oTotal"></b> · 남는 돈 <b id="oLeft"></b></span></div>' : ''}
@@ -580,6 +586,7 @@ function orderScreen(tab = 'order') {
     cv.getContext('2d').drawImage(portraitCanvas(k, CHARACTERS[k].spec || CHARACTERS[k], (save.story[k] || 0) >= 3 ? 'happy' : 'normal', 1), 0, 0);
   });
   s.querySelectorAll('[data-ei]').forEach(cv => drawEquipIcon(cv, cv.dataset.ei));
+  s.querySelectorAll('[data-wx]').forEach(cv => drawWeatherIcon(cv, cv.dataset.wx));
   const total = () => keys.reduce((a, k) => a + order[k] * PRODUCTS[k].cost, 0);
   const refresh = () => {
     if (tab !== 'order') return total();
@@ -650,6 +657,86 @@ function drawEquipIcon(cv, k) {
   P.forEach((row, y) => [...row].forEach((ch, x) => { if (ch === '.') return; g.fillStyle = ch === 'o' ? col : '#fff0a0'; g.fillRect(x, y + 2, 1, 1); }));
 }
 
+// 캠페인 진행 막대 + 7일 일기예보
+function campaignStrip(day) {
+  if (save.endless || day > CAMPAIGN_DAYS) {
+    return `<div class="camp"><div class="camp-phase">무한 영업 · ${day}일차</div><div class="camp-goal">2주 캠페인 완료 — 결말: <b>${save.endingTitle || '-'}</b></div></div>`;
+  }
+  const ph = phaseOf(day);
+  const days = [];
+  for (let d = day; d < day + 7 && d <= CAMPAIGN_DAYS; d++) {
+    const w = weatherKey(save, d);
+    days.push(`<div class="fc ${d === day ? 'today' : ''} ${w}"><span>${d === day ? '오늘' : d + '일'}</span><canvas width="12" height="12" data-wx="${w}"></canvas><em>${weekday(d)} · ${WEATHER[w].name}</em></div>`);
+  }
+  return `<div class="camp">
+    <div class="camp-top"><div class="camp-phase">${ph.title}<small>${ph.desc}</small></div>
+      <div class="camp-goal">결말 목표 · 평판 <b>80</b> 또는 자금 <b>${won(MONEY_GOAL)}</b></div></div>
+    <div class="camp-bar">${Array.from({ length: CAMPAIGN_DAYS }, (_, i) => `<i class="${i + 1 < day ? 'done' : i + 1 === day ? 'now' : ''} ${PHASES.find(p => i + 1 >= p.from && i + 1 <= p.to).from === i + 1 ? 'ph' : ''}"></i>`).join('')}</div>
+    <div class="forecast">${days.join('')}</div>
+  </div>`;
+}
+
+function drawWeatherIcon(cv, w) {
+  const g = cv.getContext('2d');
+  const P = {
+    clear: ['....#.#.....', '.#..###..#..', '...#####....', '..#######...', '.#########..', '..#######...', '...#####....', '.#..###..#..', '....#.#.....'],
+    cloudy: ['............', '....###.....', '..#######...', '.#########..', '###########.', '###########.', '.#########..', '............'],
+    rain: ['....###.....', '..#######...', '.#########..', '###########.', '.#########..', '..r..r..r...', '.r..r..r....', 'r..r..r.....'],
+    storm: ['..#######...', '.#########..', '###########.', '.####y####..', '....yy......', '...yyyy.....', '.r..yy..r...', 'r...y..r....'],
+    cold: ['.....#......', '..#..#..#...', '...#.#.#....', '.#########..', '...#.#.#....', '..#..#..#...', '.....#......', '............'],
+  }[w] || [];
+  const col = { clear: '#f7d046', cloudy: '#b3b8c6', rain: '#9ea6c0', storm: '#6a7290', cold: '#bfe4ff' }[w];
+  P.forEach((row, y) => [...row].forEach((ch, x) => {
+    if (ch === '.') return;
+    g.fillStyle = ch === 'r' ? '#7392d6' : ch === 'y' ? '#fff29a' : col;
+    g.fillRect(x, y + 2, 1, 1);
+  }));
+}
+
+// 결말 화면 (기획서 5.3)
+function endingScreen() {
+  const e = endingOf(save);
+  save.endingTitle = e.title;
+  const total = save.history.reduce((a, h) => a + (h.revenue || 0), 0);
+  const STORY_MAX = { pajama: 3, suit: 3, student: 3, raincoat: 3, doll: 3, grandpa: 4, cat: 3 };
+  const doneKeys = Object.keys(STORY_MAX).filter(k => (save.story[k] || 0) >= STORY_MAX[k]);
+  const closed = e.key === 'closed';
+  const s = showScreen(`<div id="endingScreen" class="ending ${e.key}">
+    <canvas id="endBg" width="320" height="192"></canvas>
+    <div class="end-box">
+      <div class="kicker">${closed ? `${save.day}일차 아침` : '14일 근무 완료 · 결말'}</div>
+      <h1>${e.title}</h1>
+      <div class="end-sub">${e.sub}</div>
+      <p>${e.text}</p>
+      <div class="end-stats">
+        <span>총매출 <b>${won(total)}</b></span><span>최종 자금 <b>${won(save.money)}</b></span>
+        <span>평판 <b>${Math.round(save.rep)}</b></span><span>보안 <b>${Math.round(save.security)}</b></span>
+        <span>완결한 단골 이야기 <b>${doneKeys.length} / 7</b></span>
+      </div>
+      <div class="end-cast"></div>
+      <div class="row">${closed ? '' : '<button class="big ghost" id="eEndless">무한 모드로 계속 영업</button>'}<button class="big" id="eNew">처음부터 다시</button></div>
+    </div>
+  </div>`);
+  const cast = s.querySelector('.end-cast');
+  for (const k of doneKeys) {
+    const c = document.createElement('canvas'); c.width = 64; c.height = 64;
+    c.getContext('2d').drawImage(portraitCanvas(k, CHARACTERS[k].spec || CHARACTERS[k], 'happy', 1), 0, 0);
+    cast.appendChild(c);
+  }
+  const bg = s.querySelector('#endBg').getContext('2d');
+  const loop = () => {
+    if (!document.getElementById('endBg')) return;
+    renderTitleBg(bg, performance.now() / 1000, closed ? 0 : 1);
+    requestAnimationFrame(loop);
+  };
+  loop();
+  setMusic(false);
+  closed ? sfx.bad() : sfx.ending();
+  if (closed) clearSave(); else { save.endless = true; saveGame(save); }
+  s.querySelector('#eEndless')?.addEventListener('click', () => { sfx.click(); setMusic(true); orderScreen(); });
+  s.querySelector('#eNew').addEventListener('click', () => { sfx.click(); clearSave(); save = newGame(); setMusic(true); titleScreen(); });
+}
+
 function startNight() {
   save.day += 1;
   // 저녁 근무자가 진열대를 채워 둔다
@@ -658,11 +745,13 @@ function startNight() {
     save.shelves[k] += n; save.warehouse[k] -= n;
   }
   night = new Night(save, { toast, onEnd: n => setTimeout(() => settleScreen(n), 600), onPrompt: () => { alertSig = ''; } });
+  night.onDoor = () => sfx.door();
   shownPromptId = null; alertSig = ''; stockBuilt = false;
   closeDrawer();
   setSpeed(1);
   hideScreen();
-  toast(`${save.day}일차 밤 영업을 시작합니다.${night.rain ? ' 비가 와요.' : ''}`);
+  toast(`${save.day}일차 ${night.dayName}요일 밤 · ${night.weather.name}. 영업을 시작합니다.`);
+  if (night.dayMod.note) toast(night.dayMod.note);
   if (night.mascot) toast('가게 고양이가 문 앞 매트에서 졸고 있어요.', 'good');
 }
 
@@ -685,6 +774,7 @@ function settleScreen(n) {
   const grade = closed ? '폐점' : score > 150 ? 'S' : score > 110 ? 'A' : score > 75 ? 'B' : score > 40 ? 'C' : 'D';
   save.history.push({ day: save.day, revenue: st.revenue, rep: save.rep, security: save.security });
   const notes = st.notes.length ? st.notes : ['특별히 기억에 남는 손님은 없었다.'];
+  const finalDay = !save.endless && save.day >= CAMPAIGN_DAYS;
   const advice = [];
   if (save.security < 50) advice.push(`보안이 ${Math.round(save.security)}까지 떨어졌어요. 도난·소란이 늘어날 거예요. ${save.equip.sensor ? '' : '도난 감지기나 '}출입문 점검을 고려해 보세요.`);
   if (st.missed && !save.equip.cam2) advice.push('CCTV 사각지대나 매장에 나간 사이 놓친 사건이 있어요. 추가 CCTV가 도움이 돼요.');
@@ -717,16 +807,17 @@ function settleScreen(n) {
       <ul class="notes">${notes.map(t => `<li>${t}</li>`).join('')}</ul>
       ${advice.length ? `<h5 style="margin:10px 0 6px;color:#9ae8d2">한 소장의 조언</h5><ul class="notes">${advice.map(t => `<li>${t}</li>`).join('')}</ul>` : ''}
     </div>
-    <div class="row">${closed ? '<button class="big" id="sAgain">처음부터 다시</button>' : '<button class="big ghost" id="sTitle">타이틀로</button><button class="big" id="sNext">다음 밤 준비</button>'}</div>
+    ${!closed && !save.endless && save.day < CAMPAIGN_DAYS ? `<div class="tip">내일 밤 예보 · <b>${weekday(save.day + 1)}요일 ${WEATHER[weatherKey(save, save.day + 1)].name}</b> — ${WEATHER[weatherKey(save, save.day + 1)].note} <span class="dim">(캠페인 ${save.day} / ${CAMPAIGN_DAYS}일)</span></div>` : ''}
+    <div class="row">${closed ? '<button class="big" id="sEnd">결말 보기</button>' : finalDay ? '<button class="big" id="sEnd">2주의 결말 보기</button>' : '<button class="big ghost" id="sTitle">타이틀로</button><button class="big" id="sNext">다음 밤 준비</button>'}</div>
   </div>`);
   // 아침 청소·점검으로 일부 회복 (다음 밤 시작 값)
   save.clean = Math.min(100, save.clean + 40);
   save.security = Math.min(100, save.security + 4);
-  if (closed) clearSave(); else saveGame(save);
+  if (!closed) saveGame(save);
   closed ? sfx.bad() : sfx.good();
   s.querySelector('#sNext')?.addEventListener('click', () => { sfx.click(); orderScreen(); });
   s.querySelector('#sTitle')?.addEventListener('click', () => { sfx.click(); titleScreen(); });
-  s.querySelector('#sAgain')?.addEventListener('click', () => { sfx.click(); save = newGame(); titleScreen(); });
+  s.querySelector('#sEnd')?.addEventListener('click', () => { sfx.click(); endingScreen(); });
 }
 
 // ───────────────────────── 메인 루프

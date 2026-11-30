@@ -263,3 +263,60 @@ canvas { image-rendering: pixelated; image-rendering: crisp-edges; }
 .stars { color: var(--gold2); font-size: 11px; letter-spacing: 1px; }
 .title-menu .big small, .tsub { display: block; font-size: 10px; font-weight: normal; margin-top: 2px; }
 .title-cast canvas { width: 84px; height: 84px; }
+
+/* ───── 3차: 캠페인 진행 · 일기예보 · 결말 ───── */
+.camp { margin: 4px 0 10px; padding: 8px 10px; background: #0c1030aa; box-shadow: inset 0 0 0 1px #4a62d8; }
+.camp-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.camp-phase { color: #ffe060; font-size: 13px; }
+.camp-phase small { display: block; color: var(--sky); font-size: 11px; margin-top: 2px; }
+.camp-goal { color: #dde6ff; font-size: 11px; text-align: right; }
+.camp-goal b { color: #ffe060; font-weight: normal; }
+.camp-bar { display: grid; grid-template-columns: repeat(14, 1fr); gap: 2px; margin: 8px 0; }
+.camp-bar i { height: 8px; background: #1c1430; box-shadow: inset 0 0 0 1px #3a2a50; }
+.camp-bar i.ph { box-shadow: inset 2px 0 0 var(--gold), inset 0 0 0 1px #3a2a50; }
+.camp-bar i.done { background: var(--teal); }
+.camp-bar i.now { background: var(--gold2); animation: attn 1s steps(2) infinite; }
+.forecast { display: flex; gap: 4px; }
+.fc { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 2px; background: var(--ink); box-shadow: inset 0 0 0 1px #2a2a50; font-size: 10px; }
+.fc span { color: var(--sky); }
+.fc em { font-style: normal; color: #dde6ff; font-family: 'Galmuri9'; }
+.fc canvas { width: 24px; height: 24px; }
+.fc.today { box-shadow: inset 0 0 0 1px var(--gold2); background: #2a1e48; }
+.fc.storm { background: #2a0c18; }
+.tip.locked { margin: 10px 0; }
+.dim { color: #8090c0; }
+
+.ending { position: absolute; inset: 0; overflow: hidden; }
+#endBg { position: absolute; left: 0; top: 0; width: 960px; height: 576px; filter: brightness(0.7); }
+.ending.closed #endBg { filter: brightness(0.3) saturate(0.4); }
+.end-box { position: absolute; left: 90px; right: 90px; top: 50px; bottom: 40px; padding: 22px 30px; text-align: center;
+  background: linear-gradient(180deg, #2236a8ee, #18257eee);
+  box-shadow: 0 0 0 3px var(--ink), inset 0 0 0 2px var(--sky), inset 0 0 0 4px var(--blue3), inset 0 0 0 6px #4a62d8, 8px 8px 0 #000a; }
+.end-box .kicker { color: var(--sky); letter-spacing: 4px; }
+.end-box h1 { margin: 6px 0 2px; font-size: 44px; color: #ffe060; letter-spacing: 4px;
+  text-shadow: 3px 0 0 var(--ink), -3px 0 0 var(--ink), 0 3px 0 var(--ink), 0 -3px 0 var(--ink), 5px 5px 0 #a8392e; }
+.ending.closed h1 { color: #b3b8c6; text-shadow: 3px 0 0 var(--ink), -3px 0 0 var(--ink), 0 3px 0 var(--ink), 0 -3px 0 var(--ink), 5px 5px 0 #3a4056; }
+.end-sub { color: var(--gold2); margin-bottom: 10px; }
+.end-box p { margin: 0 auto 12px; max-width: 620px; line-height: 22px; font-size: 14px; color: #fff; word-break: keep-all; }
+.end-stats { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 16px; color: #dde6ff; margin-bottom: 12px; }
+.end-stats b { color: #ffe060; font-weight: normal; }
+.end-cast { display: flex; justify-content: center; gap: 10px; min-height: 72px; }
+.end-cast canvas { width: 72px; height: 72px; box-shadow: 0 0 0 2px var(--ink), 0 0 0 4px var(--sky); }
+.end-box .row { justify-content: center; }
+
+/* 영업 준비 화면을 한 화면에 맞추기 */
+.panel { padding: 14px 22px; max-height: 636px; }
+.panel h2 { font-size: 18px; }
+.panel .sub { margin-bottom: 8px; }
+.panel .row { margin-top: 8px; }
+.ptabs { margin: 4px 0 8px; }
+.ptabs button { padding: 5px; }
+.order td, .order th { padding: 2px 4px; }
+.qty button { height: 20px; }
+.camp { padding: 6px 10px; margin-bottom: 8px; }
+.camp-bar { margin: 6px 0; }
+.fc { flex-direction: row; justify-content: center; gap: 4px; padding: 2px; }
+.fc canvas { width: 18px; height: 18px; }
+.tip { margin-top: 6px; padding: 6px 10px; }
+.end-box { top: 50%; bottom: auto; transform: translateY(-50%); }
+.end-box .row { margin-top: 14px; }
